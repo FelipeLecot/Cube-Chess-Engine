@@ -4,9 +4,11 @@
 #include "board.h"
 #include "move.h"
 
-/* TODO(rules-engine): always returns a canned two-move list (one piece move, one layer
- * turn) so /legal-moves has something contract-shaped to return. Real legal move
- * generation across a 6-face cube (including layer turns) is future design work. */
+#define MAX_LEGAL_MOVES 256
+
+/* Pseudo-legal piece moves for board->sideToMove, plus every syntactically valid
+ * layer-turn notation (see piece_moves.h and cube_turns.h's enumerateTurns).
+ * Returns the number of moves written (<= maxMoves). */
 int generateLegalMoves(const CubeBoard *board, Move *outMoves, int maxMoves);
 
 #endif

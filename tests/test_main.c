@@ -7,12 +7,14 @@ int testCount = 0;
 
 void runBoardTests(void);
 void runFaceAxesTests(void);
+void runCubeTurnsTests(void);
 
 int main(void) {
     printf("Running engine test suite...\n");
 
     runBoardTests();
     runFaceAxesTests();
+    runCubeTurnsTests();
 
     printf("%d assertions, %d failures\n", testCount, testFailureCount);
     return testFailureCount > 0 ? 1 : 0;

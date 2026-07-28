@@ -9,6 +9,7 @@ void runBoardTests(void);
 void runFaceAxesTests(void);
 void runCubeTurnsTests(void);
 void runMoveTests(void);
+void runPieceMovesTests(void);
 
 int main(void) {
     printf("Running engine test suite...\n");
@@ -17,6 +18,7 @@ int main(void) {
     runFaceAxesTests();
     runCubeTurnsTests();
     runMoveTests();
+    runPieceMovesTests();
 
     printf("%d assertions, %d failures\n", testCount, testFailureCount);
     return testFailureCount > 0 ? 1 : 0;

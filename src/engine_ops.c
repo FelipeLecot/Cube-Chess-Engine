@@ -31,8 +31,8 @@ char *engineLegalMoves(const char *requestJson) {
     const char *position = body ? jsonStringField(body, "position", "") : "";
 
     CubeBoard board = boardFromPosition(position);
-    Move moves[8];
-    int count = generateLegalMoves(&board, moves, 8);
+    Move moves[MAX_LEGAL_MOVES];
+    int count = generateLegalMoves(&board, moves, MAX_LEGAL_MOVES);
 
     cJSON *json = cJSON_CreateObject();
     cJSON_AddStringToObject(json, "position", board.position);

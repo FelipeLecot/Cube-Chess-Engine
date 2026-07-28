@@ -1,7 +1,7 @@
 #ifndef HTTPSERVER_H
 #define HTTPSERVER_H
 
-#define HTTP_MAX_BODY 4096
+#define HTTP_MAX_BODY 16384
 
 typedef struct {
     char method[8];

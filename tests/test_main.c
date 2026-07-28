@@ -6,11 +6,13 @@ int testFailureCount = 0;
 int testCount = 0;
 
 void runBoardTests(void);
+void runFaceAxesTests(void);
 
 int main(void) {
     printf("Running engine test suite...\n");
 
     runBoardTests();
+    runFaceAxesTests();
 
     printf("%d assertions, %d failures\n", testCount, testFailureCount);
     return testFailureCount > 0 ? 1 : 0;

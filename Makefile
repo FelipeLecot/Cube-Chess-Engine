@@ -5,7 +5,11 @@ LDFLAGS = -lpthread
 SRC = $(wildcard src/*.c) vendor/cjson/cJSON.c
 BIN = bin/engine_server
 
-.PHONY: build run clean
+CORE_SRC = $(filter-out src/main.c src/httpserver.c src/config.c, $(wildcard src/*.c)) vendor/cjson/cJSON.c
+TEST_SRC = $(wildcard tests/*.c)
+TEST_BIN = bin/test_runner
+
+.PHONY: build run clean test
 
 build: $(BIN)
 
@@ -15,6 +19,13 @@ $(BIN): $(SRC)
 
 run: build
 	./$(BIN)
+
+test: $(TEST_BIN)
+	./$(TEST_BIN)
+
+$(TEST_BIN): $(CORE_SRC) $(TEST_SRC)
+	mkdir -p bin
+	$(CC) $(CFLAGS) -o $(TEST_BIN) $(CORE_SRC) $(TEST_SRC)
 
 clean:
 	rm -rf bin

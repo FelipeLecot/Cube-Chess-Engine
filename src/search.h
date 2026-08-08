@@ -5,9 +5,8 @@
 #include "move.h"
 
 /* Shape copied from Chess-Engine's SearchContext (nodesSearched/bestMove/maxDepth/
- * onDepthComplete callback) — reused as a pattern for the future iterative-deepening
- * search. TODO(rules-engine): performSearch() below returns a canned result; no real
- * search runs yet. */
+ * onDepthComplete callback), now actually driving iterative-deepening negamax
+ * alpha-beta search (see search.c) rather than sitting unused. */
 
 typedef struct SearchContext {
     long nodesSearched;
@@ -23,6 +22,11 @@ typedef struct {
     long timeMs;
 } SearchResult;
 
+/* Iterative-deepening negamax alpha-beta search to `depth` plies (clamped to at least
+ * 1). "Ply" here means one half-action (one piece move OR one layer turn -- see
+ * board.h's moveOwed/turnOwed), not one full turn, since this engine's turn structure
+ * doesn't alternate side to move every ply the way standard chess does -- see
+ * search.c's negamax for the resulting, easy-to-get-wrong negation rule. */
 SearchResult performSearch(const CubeBoard *board, int depth);
 
 #endif

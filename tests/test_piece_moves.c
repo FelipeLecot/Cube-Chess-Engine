@@ -53,4 +53,67 @@ void runPieceMovesTests(void) {
     boardSetSquare(&board, (Square){FACE_B, 3, 3}, (BoardSquare){true, PIECE_KNIGHT, COLOR_BLACK, FACING_POS_ROW});
     count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
     TEST_ASSERT_EQ_INT(count, 8, "generatePieceMoves only generates moves for sideToMove's own color");
+
+    // Pawn double-step, from the facing-relative home square only, both squares empty.
+    board = emptyBoardWhiteToMove();
+    boardSetSquare(&board, (Square){FACE_F, 1, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
+    count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(hasMoveTo(moves, count, "Fe2e3"), "pawn on its home square can push one");
+    TEST_ASSERT(hasMoveTo(moves, count, "Fe2e4"), "pawn on its home square can push two");
+
+    board = emptyBoardWhiteToMove();
+    boardSetSquare(&board, (Square){FACE_F, 2, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
+    count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(hasMoveTo(moves, count, "Fe3e4"), "pawn off its home square can still push one");
+    TEST_ASSERT(!hasMoveTo(moves, count, "Fe3e5"), "pawn off its home square cannot push two");
+
+    board = emptyBoardWhiteToMove();
+    boardSetSquare(&board, (Square){FACE_F, 1, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
+    boardSetSquare(&board, (Square){FACE_F, 3, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_BLACK, FACING_POS_ROW});
+    count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(hasMoveTo(moves, count, "Fe2e3"), "pawn on its home square can still push one if only the far square is blocked");
+    TEST_ASSERT(!hasMoveTo(moves, count, "Fe2e4"), "pawn cannot double-step onto an occupied square");
+
+    // En passant: a pawn generates a capture onto the (empty) en-passant target square.
+    board = emptyBoardWhiteToMove();
+    boardSetSquare(&board, (Square){FACE_F, 4, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
+    board.hasEnPassantTarget = true;
+    board.enPassantTarget = (Square){FACE_F, 5, 5};
+    count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(hasMoveTo(moves, count, "Fe5f6"), "pawn generates an en-passant capture onto the empty target square");
+
+    board.hasEnPassantTarget = false;
+    count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(!hasMoveTo(moves, count, "Fe5f6"), "with no en-passant target, the same empty diagonal is not a move");
+
+    // Castling: generated when rights are set, the path is clear, and the king's path
+    // is unattacked; withheld when any of those fail.
+    board = emptyBoardWhiteToMove();
+    boardSetSquare(&board, (Square){FACE_F, 0, 4}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
+    boardSetSquare(&board, (Square){FACE_F, 0, 7}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
+    boardSetSquare(&board, (Square){FACE_F, 0, 0}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
+    board.castling.whiteKingside = true;
+    board.castling.whiteQueenside = true;
+    count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(hasMoveTo(moves, count, "Fe1g1"), "kingside castling is generated with clear path and rights");
+    TEST_ASSERT(hasMoveTo(moves, count, "Fe1c1"), "queenside castling is generated with clear path and rights");
+
+    CubeBoard noRights = board;
+    noRights.castling.whiteKingside = false;
+    noRights.castling.whiteQueenside = false;
+    count = generatePieceMoves(&noRights, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(!hasMoveTo(moves, count, "Fe1g1") && !hasMoveTo(moves, count, "Fe1c1"),
+        "castling is withheld once rights are gone, even with a clear, unattacked path");
+
+    CubeBoard blockedPath = board;
+    boardSetSquare(&blockedPath, (Square){FACE_F, 0, 5}, (BoardSquare){true, PIECE_BISHOP, COLOR_WHITE, FACING_POS_ROW});
+    count = generatePieceMoves(&blockedPath, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(!hasMoveTo(moves, count, "Fe1g1"), "kingside castling is withheld when a piece blocks the path");
+
+    CubeBoard attackedTransit = board;
+    boardSetSquare(&attackedTransit, (Square){FACE_F, 7, 5}, (BoardSquare){true, PIECE_ROOK, COLOR_BLACK, FACING_POS_ROW});
+    count = generatePieceMoves(&attackedTransit, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(!hasMoveTo(moves, count, "Fe1g1"),
+        "kingside castling is withheld when the king's transit square is attacked");
+    TEST_ASSERT(hasMoveTo(moves, count, "Fe1c1"), "queenside castling is unaffected by an attack on the kingside path");
 }

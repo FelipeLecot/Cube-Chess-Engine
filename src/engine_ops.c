@@ -13,6 +13,21 @@ static const char *jsonStringField(cJSON *root, const char *key, const char *fal
     return fallback;
 }
 
+static bool jsonBoolField(cJSON *root, const char *key, bool fallback) {
+    cJSON *field = cJSON_GetObjectItemCaseSensitive(root, key);
+    if (field && cJSON_IsBool(field)) return cJSON_IsTrue(field);
+    return fallback;
+}
+
+/* moveOwed/turnOwed default to true/true (nothing played yet this turn) when omitted,
+ * matching the implicit "both owed" behavior every caller got before these fields
+ * existed -- see docs/engine-contract.md. */
+static void applyOwedFields(cJSON *body, CubeBoard *board) {
+    if (!body) return;
+    board->moveOwed = jsonBoolField(body, "moveOwed", true);
+    board->turnOwed = jsonBoolField(body, "turnOwed", true);
+}
+
 static cJSON *moveToJson(const Move *move) {
     cJSON *json = cJSON_CreateObject();
     cJSON_AddStringToObject(json, "kind", move->kind == MOVE_KIND_PIECE ? "piece" : "layer-turn");
@@ -31,6 +46,7 @@ char *engineLegalMoves(const char *requestJson) {
     const char *position = body ? jsonStringField(body, "position", "") : "";
 
     CubeBoard board = boardFromPosition(position);
+    applyOwedFields(body, &board);
     Move moves[MAX_LEGAL_MOVES];
     int count = generateLegalMoves(&board, moves, MAX_LEGAL_MOVES);
 
@@ -56,6 +72,7 @@ char *engineAnalyze(const char *requestJson) {
     }
 
     CubeBoard board = boardFromPosition(position);
+    applyOwedFields(body, &board);
     SearchResult result = performSearch(&board, depth);
 
     cJSON *json = cJSON_CreateObject();

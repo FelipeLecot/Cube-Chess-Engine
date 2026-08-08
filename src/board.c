@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "move.h"
+
 char faceToChar(Face face) {
     switch (face) {
         case FACE_U: return 'U';
@@ -42,6 +44,15 @@ void boardClearSquare(CubeBoard *board, Square square) {
 }
 
 static const Face FACE_ORDER[BOARD_FACE_COUNT] = { FACE_U, FACE_D, FACE_F, FACE_B, FACE_L, FACE_R };
+
+Square castlingKingHomeSquare(PieceColor color) {
+    return color == COLOR_WHITE ? (Square){FACE_F, 0, 4} : (Square){FACE_B, 7, 4};
+}
+
+Square castlingRookHomeSquare(PieceColor color, bool kingside) {
+    if (color == COLOR_WHITE) return kingside ? (Square){FACE_F, 0, 7} : (Square){FACE_F, 0, 0};
+    return kingside ? (Square){FACE_B, 7, 7} : (Square){FACE_B, 7, 0};
+}
 
 static char pieceTypeToChar(PieceType type) {
     switch (type) {
@@ -95,6 +106,34 @@ static void appendChar(char *buf, size_t bufSize, size_t *pos, char c) {
     }
 }
 
+static void appendStr(char *buf, size_t bufSize, size_t *pos, const char *s) {
+    for (; *s != '\0'; s++) appendChar(buf, bufSize, pos, *s);
+}
+
+static void castlingToString(CastlingRights rights, char out[5]) {
+    size_t pos = 0;
+    if (rights.whiteKingside) out[pos++] = 'K';
+    if (rights.whiteQueenside) out[pos++] = 'Q';
+    if (rights.blackKingside) out[pos++] = 'k';
+    if (rights.blackQueenside) out[pos++] = 'q';
+    if (pos == 0) out[pos++] = '-';
+    out[pos] = '\0';
+}
+
+static CastlingRights castlingFromString(const char *token, size_t len) {
+    CastlingRights rights = {0};
+    for (size_t i = 0; i < len; i++) {
+        switch (token[i]) {
+            case 'K': rights.whiteKingside = true; break;
+            case 'Q': rights.whiteQueenside = true; break;
+            case 'k': rights.blackKingside = true; break;
+            case 'q': rights.blackQueenside = true; break;
+            default: break; // '-' or anything unrecognized grants no rights
+        }
+    }
+    return rights;
+}
+
 static void encodePosition(const CubeBoard *board, char *out, size_t outSize) {
     size_t pos = 0;
     if (outSize > 0) out[0] = '\0';
@@ -127,6 +166,20 @@ static void encodePosition(const CubeBoard *board, char *out, size_t outSize) {
     }
     appendChar(out, outSize, &pos, ' ');
     appendChar(out, outSize, &pos, board->sideToMove == COLOR_WHITE ? 'w' : 'b');
+
+    appendChar(out, outSize, &pos, ' ');
+    char castlingStr[5];
+    castlingToString(board->castling, castlingStr);
+    appendStr(out, outSize, &pos, castlingStr);
+
+    appendChar(out, outSize, &pos, ' ');
+    if (board->hasEnPassantTarget) {
+        char epStr[4];
+        moveEncodeSquare(board->enPassantTarget, epStr);
+        appendStr(out, outSize, &pos, epStr);
+    } else {
+        appendChar(out, outSize, &pos, '-');
+    }
 }
 
 void boardRefreshPosition(CubeBoard *board) {
@@ -137,6 +190,10 @@ CubeBoard boardFromPosition(const char *position) {
     CubeBoard board;
     memset(&board, 0, sizeof(board));
     board.sideToMove = COLOR_WHITE;
+    // castling = {0} (no rights) and hasEnPassantTarget = false (no target) already
+    // hold from the memset above -- the "- -" default for omitted trailing tokens.
+    board.moveOwed = true;
+    board.turnOwed = true;
 
     if (position == NULL) {
         boardRefreshPosition(&board);
@@ -177,6 +234,25 @@ CubeBoard boardFromPosition(const char *position) {
 
     while (*cursor == ' ') cursor++;
     board.sideToMove = (*cursor == 'b') ? COLOR_BLACK : COLOR_WHITE;
+    if (*cursor != '\0') cursor++; // past the 'w'/'b' char
+
+    while (*cursor == ' ') cursor++;
+    if (*cursor != '\0') {
+        const char *tokenStart = cursor;
+        size_t tokenLen = 0;
+        while (cursor[tokenLen] != '\0' && cursor[tokenLen] != ' ') tokenLen++;
+        board.castling = castlingFromString(tokenStart, tokenLen);
+        cursor += tokenLen;
+    }
+
+    while (*cursor == ' ') cursor++;
+    if (*cursor != '\0' && *cursor != '-') {
+        Square target;
+        if (moveDecodeSquare(cursor, &target)) {
+            board.hasEnPassantTarget = true;
+            board.enPassantTarget = target;
+        }
+    }
 
     boardRefreshPosition(&board);
     return board;

@@ -1,4 +1,5 @@
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "test_framework.h"
@@ -12,10 +13,15 @@ static CubeBoard emptyBoardWhiteToMove(void) {
 void runBoardTests(void) {
     CubeBoard empty = emptyBoardWhiteToMove();
     TEST_ASSERT_EQ_STR(empty.position,
-        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w",
-        "empty board round-trips to the same canonical string");
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w - -",
+        "empty board round-trips to the same canonical string, defaulting to no castling rights / no en-passant target");
     TEST_ASSERT(empty.sideToMove == COLOR_WHITE, "empty board side to move is white");
     TEST_ASSERT(!boardGetSquare(&empty, (Square){FACE_U, 0, 0}).occupied, "U a1 is empty");
+    TEST_ASSERT(!empty.castling.whiteKingside && !empty.castling.whiteQueenside
+        && !empty.castling.blackKingside && !empty.castling.blackQueenside,
+        "no trailing tokens means no castling rights");
+    TEST_ASSERT(!empty.hasEnPassantTarget, "no trailing tokens means no en-passant target");
+    TEST_ASSERT(empty.moveOwed && empty.turnOwed, "a freshly parsed board owes both halves of the turn");
 
     const char *withPieces =
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/P^P^P^P^P^P^P^P^/RNBQKBNR:"
@@ -35,7 +41,9 @@ void runBoardTests(void) {
     TEST_ASSERT(blackPawn.occupied && blackPawn.type == PIECE_PAWN && blackPawn.color == COLOR_BLACK
         && blackPawn.facing == FACING_POS_ROW, "black pawn on B a7 faces +row");
 
-    TEST_ASSERT_EQ_STR(board.position, withPieces, "populated board round-trips to the same canonical string");
+    char withPiecesCanonical[300];
+    snprintf(withPiecesCanonical, sizeof(withPiecesCanonical), "%s - -", withPieces);
+    TEST_ASSERT_EQ_STR(board.position, withPiecesCanonical, "populated board round-trips to the same canonical string");
 
     TEST_ASSERT(faceToChar(FACE_R) == 'R', "faceToChar R");
     TEST_ASSERT(faceFromChar('L') == FACE_L, "faceFromChar L");
@@ -47,6 +55,46 @@ void runBoardTests(void) {
     TEST_ASSERT(!boardGetSquare(&mutable, (Square){FACE_F, 2, 2}).occupied, "boardClearSquare removes it");
     boardRefreshPosition(&mutable);
     TEST_ASSERT_EQ_STR(mutable.position,
-        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w",
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w - -",
         "boardRefreshPosition re-derives the canonical string after direct mutation");
+
+    // Castling rights: full, partial, and none, all round-trip through the string.
+    CubeBoard fullRights = boardFromPosition(
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w KQkq -");
+    TEST_ASSERT(fullRights.castling.whiteKingside && fullRights.castling.whiteQueenside
+        && fullRights.castling.blackKingside && fullRights.castling.blackQueenside,
+        "KQkq parses as all four rights");
+    TEST_ASSERT_EQ_STR(fullRights.position,
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w KQkq -",
+        "full castling rights round-trip");
+
+    CubeBoard partialRights = boardFromPosition(
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 b Qk -");
+    TEST_ASSERT(!partialRights.castling.whiteKingside && partialRights.castling.whiteQueenside
+        && partialRights.castling.blackKingside && !partialRights.castling.blackQueenside,
+        "Qk parses as only white-queenside and black-kingside");
+    TEST_ASSERT_EQ_STR(partialRights.position,
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 b Qk -",
+        "partial castling rights round-trip in KQkq order regardless of input order");
+
+    // En-passant target square round-trips.
+    CubeBoard withEp = boardFromPosition(
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w - Fe3");
+    TEST_ASSERT(withEp.hasEnPassantTarget, "en-passant target parses as present");
+    TEST_ASSERT(withEp.enPassantTarget.face == FACE_F && withEp.enPassantTarget.col == 4
+        && withEp.enPassantTarget.row == 2, "en-passant target square decodes to Fe3");
+    TEST_ASSERT_EQ_STR(withEp.position,
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w - Fe3",
+        "en-passant target round-trips");
+
+    // Missing trailing tokens (position strings written before this phase existed)
+    // still parse without breaking -- default to "- -", not "KQkq -".
+    CubeBoard legacyFormat = boardFromPosition(
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 b");
+    TEST_ASSERT(!legacyFormat.castling.whiteKingside && !legacyFormat.castling.whiteQueenside
+        && !legacyFormat.castling.blackKingside && !legacyFormat.castling.blackQueenside,
+        "a position string with no trailing tokens defaults to no castling rights");
+    TEST_ASSERT(!legacyFormat.hasEnPassantTarget,
+        "a position string with no trailing tokens defaults to no en-passant target");
+    TEST_ASSERT(legacyFormat.sideToMove == COLOR_BLACK, "side to move still parses correctly with no trailing tokens");
 }

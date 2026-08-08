@@ -3,8 +3,19 @@
 
 #include "board.h"
 
-/* TODO(rules-engine): always 0. Real evaluation (material + per-face piece-square
- * tables) needs the real board representation first. */
+/* Material count (standard centipawn values), a small per-face center-over-edge
+ * piece-square bonus (sliding pieces are more mobile mid-face than pinned to an edge --
+ * the topology differs from a flat board, so this borrows the *idea* of piece-square
+ * tables, not literal chess piece-square values), pseudo-legal mobility (a cheap
+ * proxy -- see evaluation.c for why this deliberately isn't full check-legal move
+ * counting), and king safety (how many of a king's own/adjacent squares the opponent
+ * attacks). The latter two are weighted low relative to material -- tiebreakers
+ * between otherwise-similar positions, not dominant terms; this matters a lot for
+ * cube turns specifically, since a turn never changes material and previously left
+ * evaluatePosition's landscape nearly flat across every turn choice. Signed from
+ * board->sideToMove's own perspective (positive = good for whoever's turn it is),
+ * which is what search.c's negamax requires -- NOT signed from white's perspective
+ * like a typical raw evaluation function. */
 int evaluatePosition(const CubeBoard *board);
 
 #endif

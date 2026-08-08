@@ -5,9 +5,9 @@
 
 #include "move.h"
 
-/* Shape copied from Chess-Engine's tt.h (Zobrist-keyed transposition table with
- * EXACT/LOWER/UPPER bound entries) — reused as a pattern, not yet backed by a real
- * hash table or real search. TODO(rules-engine). */
+/* Zobrist-keyed transposition table (shape and fixed-size direct-mapped-array
+ * approach both mirror Chess-Engine's tt.h -- same trade-off: no collision handling,
+ * a colliding entry just overwrites the old one at that index). */
 
 typedef enum {
     NODE_EXACT,
@@ -23,7 +23,8 @@ typedef struct {
     Move bestMove;
 } TTEntry;
 
-/* TODO(rules-engine): always misses; no table is allocated yet. */
+/* Returns nonzero and fills *out on a hit (the stored key matches exactly -- direct-
+ * mapped, so an index match alone isn't enough); returns 0 on a miss. */
 int retrieveTranspositionEntry(uint64_t zobristKey, TTEntry *out);
 void storeTranspositionEntry(const TTEntry *entry);
 

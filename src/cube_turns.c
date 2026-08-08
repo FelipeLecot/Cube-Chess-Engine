@@ -86,67 +86,74 @@ static Facing rotateFacing(Face oldFace, Facing facing, Axis axis, int quarterTu
     return FACING_NEG_COL;
 }
 
-typedef struct { char letter; Axis axis; int layer; int wideLayer; } OuterMoveDef;
+typedef struct { char letter; Axis axis; int layer; } OuterMoveDef;
 static const OuterMoveDef OUTER_MOVES[6] = {
-    {'U', AXIS_Y, 7, 6},
-    {'D', AXIS_Y, 0, 1},
-    {'R', AXIS_X, 7, 6},
-    {'L', AXIS_X, 0, 1},
-    {'F', AXIS_Z, 7, 6},
-    {'B', AXIS_Z, 0, 1},
+    {'U', AXIS_Y, 7},
+    {'D', AXIS_Y, 0},
+    {'R', AXIS_X, 7},
+    {'L', AXIS_X, 0},
+    {'F', AXIS_Z, 7},
+    {'B', AXIS_Z, 0},
 };
 
-typedef struct { char letter; Axis axis; } SliceMoveDef;
-static const SliceMoveDef SLICE_MOVES[3] = {
+/* Inner-layer axis letters. Unlike a standard 3x3 Rubik's cube (one middle slice per
+ * axis, M/E/S), this board is 8 layers deep per axis and every layer turns
+ * independently -- there is no combined/paired slice move. M/E/S name which axis an
+ * inner turn is on; the mandatory depth digit right after the letter (1-6) picks
+ * exactly one of the six inner layers, e.g. "M3" turns only depth 3 along the x axis,
+ * never depth 3 and 4 together. */
+typedef struct { char letter; Axis axis; } InnerAxisDef;
+static const InnerAxisDef INNER_AXES[3] = {
     {'M', AXIS_X},
     {'E', AXIS_Y},
     {'S', AXIS_Z},
 };
 
-static bool parseTurnNotation(const char *notation, Axis *outAxis, int outLayers[2], int *outLayerCount, int *outQuarterTurns) {
+static bool parseTurnNotation(const char *notation, Axis *outAxis, int *outLayer, int *outQuarterTurns) {
     if (notation == NULL || notation[0] == '\0') return false;
     char letter = notation[0];
     int idx = 1;
-    bool wide = false;
-    if (notation[idx] == 'w') { wide = true; idx++; }
-    int quarterTurns = 1;
-    if (notation[idx] == '\'') quarterTurns = 3;
-    else if (notation[idx] == '2') quarterTurns = 2;
+    Axis axis;
+    int layer;
+    bool found = false;
 
-    for (int i = 0; i < 3; i++) {
-        if (SLICE_MOVES[i].letter == letter) {
-            if (wide) return false;
-            *outAxis = SLICE_MOVES[i].axis;
-            outLayers[0] = 3;
-            outLayers[1] = 4;
-            *outLayerCount = 2;
-            *outQuarterTurns = quarterTurns;
-            return true;
-        }
-    }
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 6 && !found; i++) {
         if (OUTER_MOVES[i].letter == letter) {
-            *outAxis = OUTER_MOVES[i].axis;
-            outLayers[0] = OUTER_MOVES[i].layer;
-            if (wide) {
-                outLayers[1] = OUTER_MOVES[i].wideLayer;
-                *outLayerCount = 2;
-            } else {
-                *outLayerCount = 1;
-            }
-            *outQuarterTurns = quarterTurns;
-            return true;
+            axis = OUTER_MOVES[i].axis;
+            layer = OUTER_MOVES[i].layer;
+            found = true;
         }
     }
-    return false;
+    if (!found) {
+        for (int i = 0; i < 3 && !found; i++) {
+            if (INNER_AXES[i].letter == letter) {
+                char depthChar = notation[idx];
+                if (depthChar < '1' || depthChar > '6') return false; // depth digit is mandatory
+                axis = INNER_AXES[i].axis;
+                layer = depthChar - '0';
+                idx++;
+                found = true;
+            }
+        }
+    }
+    if (!found) return false;
+
+    int quarterTurns = 1;
+    if (notation[idx] == '\'') { quarterTurns = 3; idx++; }
+    else if (notation[idx] == '2') { quarterTurns = 2; idx++; }
+    if (notation[idx] != '\0') return false; // no wide ("w") or other trailing chars
+
+    *outAxis = axis;
+    *outLayer = layer;
+    *outQuarterTurns = quarterTurns;
+    return true;
 }
 
 void applyTurn(CubeBoard *board, const char *notation) {
     Axis axis;
-    int layers[2];
-    int layerCount;
+    int layer;
     int quarterTurns;
-    if (!parseTurnNotation(notation, &axis, layers, &layerCount, &quarterTurns)) return;
+    if (!parseTurnNotation(notation, &axis, &layer, &quarterTurns)) return;
 
     BoardSquare snapshot[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE];
     memcpy(snapshot, board->squares, sizeof(snapshot));
@@ -156,12 +163,7 @@ void applyTurn(CubeBoard *board, const char *notation) {
         for (int row = 0; row < BOARD_SIZE; row++) {
             for (int col = 0; col < BOARD_SIZE; col++) {
                 Square square = {face, row, col};
-                int depth = squareDepth(square, axis);
-                bool inLayer = false;
-                for (int i = 0; i < layerCount; i++) {
-                    if (layers[i] == depth) { inLayer = true; break; }
-                }
-                if (!inLayer) continue;
+                if (squareDepth(square, axis) != layer) continue;
 
                 BoardSquare source = snapshot[face][row][col];
                 Square destination = rotateSquare(square, axis, quarterTurns);
@@ -180,21 +182,21 @@ int enumerateTurns(Move *outMoves, int maxMoves) {
     const char *modifiers[3] = { "", "'", "2" };
 
     for (int i = 0; i < 6 && count < maxMoves; i++) {
-        for (int wide = 0; wide <= 1 && count < maxMoves; wide++) {
-            for (int m = 0; m < 3 && count < maxMoves; m++) {
-                outMoves[count].kind = MOVE_KIND_LAYER_TURN;
-                snprintf(outMoves[count].notation, sizeof(outMoves[count].notation), "%c%s%s",
-                         OUTER_MOVES[i].letter, wide ? "w" : "", modifiers[m]);
-                count++;
-            }
-        }
-    }
-    for (int i = 0; i < 3 && count < maxMoves; i++) {
         for (int m = 0; m < 3 && count < maxMoves; m++) {
             outMoves[count].kind = MOVE_KIND_LAYER_TURN;
             snprintf(outMoves[count].notation, sizeof(outMoves[count].notation), "%c%s",
-                     SLICE_MOVES[i].letter, modifiers[m]);
+                     OUTER_MOVES[i].letter, modifiers[m]);
             count++;
+        }
+    }
+    for (int i = 0; i < 3 && count < maxMoves; i++) {
+        for (int depth = 1; depth <= 6 && count < maxMoves; depth++) {
+            for (int m = 0; m < 3 && count < maxMoves; m++) {
+                outMoves[count].kind = MOVE_KIND_LAYER_TURN;
+                snprintf(outMoves[count].notation, sizeof(outMoves[count].notation), "%c%d%s",
+                         INNER_AXES[i].letter, depth, modifiers[m]);
+                count++;
+            }
         }
     }
     return count;

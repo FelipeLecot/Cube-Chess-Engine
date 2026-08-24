@@ -2,12 +2,22 @@
 #define MOVE_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "board.h"
+#include "face_axes.h"
 
-/* TODO(rules-engine): notation covers piece moves and layer turns (see
- * moveEncodePieceMove and cube_turns.h's enumerateTurns), but the Move struct itself
- * carries no from/to structure -- callers that need it decode the notation string. */
+/* Moves are PACKED DATA, not strings: the search hot path used to strcmp notations,
+ * snprintf them during generation, and re-decode them on every application -- millions
+ * of string operations per second. Notation is rendered only at boundaries that need
+ * text (JSON responses via engine_ops.c's moveToJson, tests); see moveToNotation.
+ *
+ * Piece moves: fromIdx/toIdx are SQUARE_INDEX values (see board.h); promotion carries
+ * the promoted PieceType for a promoting pawn move, MOVE_NO_PROMOTION otherwise.
+ * Layer turns: toIdx packs axis*8+layer, promotion byte packs quarterTurns (1/2/3 --
+ * see moveMakeTurn/the accessors below). */
+
+#define MOVE_NO_PROMOTION 0xFF
 
 typedef enum {
     MOVE_KIND_PIECE,
@@ -16,30 +26,74 @@ typedef enum {
 
 typedef struct {
     MoveKind kind;
-    char notation[16];
+    uint8_t fromIdx;
+    uint8_t toIdx;
+    uint8_t promotion;
 } Move;
 
-/* Piece-move notation: {faceChar}{fromColChar}{fromRowChar}{toColChar}{toRowChar},
- * e.g. "Fe2e4" -- a piece move never changes face (only a layer turn does), so one
- * face letter suffices. Col letters 'a'-'h' = col 0-7; row digits '1'-'8' = row 0-7. */
+static inline Square moveFromSquare(const Move *m) {
+    Square s;
+    s.face = (Face)(m->fromIdx / 64);
+    s.row = (m->fromIdx / 8) % 8;
+    s.col = m->fromIdx % 8;
+    return s;
+}
+
+static inline Square moveToSquare(const Move *m) {
+    Square s;
+    s.face = (Face)(m->toIdx / 64);
+    s.row = (m->toIdx / 8) % 8;
+    s.col = m->toIdx % 8;
+    return s;
+}
+
+static inline void moveMakePiece(Move *m, Square from, Square to, int promotion /* PieceType or MOVE_NO_PROMOTION */) {
+    m->kind = MOVE_KIND_PIECE;
+    m->fromIdx = (uint8_t)SQUARE_INDEX(from);
+    m->toIdx = (uint8_t)SQUARE_INDEX(to);
+    m->promotion = (uint8_t)promotion;
+}
+
+static inline void moveMakeTurn(Move *m, Axis axis, int layer, int quarterTurns) {
+    m->kind = MOVE_KIND_LAYER_TURN;
+    m->fromIdx = MOVE_NO_PROMOTION; // unused for turns
+    m->toIdx = (uint8_t)((int)axis * 8 + layer);
+    m->promotion = (uint8_t)quarterTurns;
+}
+
+static inline Axis moveTurnAxis(const Move *m) { return (Axis)(m->toIdx / 8); }
+static inline int moveTurnLayer(const Move *m) { return m->toIdx % 8; }
+static inline int moveTurnQuarterTurns(const Move *m) { return m->promotion; }
+
+/* Same-kind + same-everything equality -- trivial field compare now that moves carry
+ * no strings. */
+static inline bool moveEquals(const Move *a, const Move *b) {
+    return a->kind == b->kind && a->fromIdx == b->fromIdx
+        && a->toIdx == b->toIdx && a->promotion == b->promotion;
+}
+
+/* Renders the wire notation into out[16]: "Fa2a3" (+ optional lowercase q/r/b/n
+ * suffix for promotions) for piece moves, "U"/"M3'"/"D2"-style for layer turns. */
+void moveToNotation(const Move *move, char out[16]);
+
+/* Wire-notation utilities. These remain the canonical encoding rules (the web client
+ * and tests depend on the exact grammar) but live at the boundary now -- nothing in
+ * the search hot path decodes strings. */
 void moveEncodePieceMove(Square from, Square to, char outNotation[16]);
+bool moveDecodePieceMoveFull(const char *notation, Square *outFrom, Square *outTo, PieceType *outPromotion);
 bool moveDecodePieceMove(const char *notation, Square *outFrom, Square *outTo);
 
-/* Single-square notation: {faceChar}{colChar}{rowChar}, e.g. "Fe3" -- the same square
- * encoding moveEncodePieceMove uses for each half of a piece move, reused wherever a
- * lone square needs to round-trip through a string (the en-passant target token in the
- * position grammar; see board.h). */
+/* Single-square notation: {faceChar}{colChar}{rowChar}, e.g. "Fe3" -- used by the
+ * position grammar's en-passant token (see board.c) and nothing else hot. */
 void moveEncodeSquare(Square square, char outToken[4]);
 bool moveDecodeSquare(const char *token, Square *outSquare);
 
-/* Applies `move` to `board` in place: relocates/captures for MOVE_KIND_PIECE (decoded
- * via moveDecodePieceMove), or calls cube_turns.h's applyTurn for MOVE_KIND_LAYER_TURN.
- * Either way, marks the corresponding half of the turn as no-longer-owed
- * (moveOwed/turnOwed -- see board.h), and once BOTH halves are done, flips sideToMove
- * and resets both back to true for the next player's turn. Always leaves
- * board->position canonically up to date (calls boardRefreshPosition). Deep-copy the
- * board before calling this if you need to keep the pre-move state (e.g. movegen.c's
- * check-legality filter, search.c's tree search) -- there is no unmake. */
+/* Applies `move` to `board` in place: relocates/captures for MOVE_KIND_PIECE, or the
+ * packed layer-turn rotation for MOVE_KIND_LAYER_TURN. Either way marks the
+ * corresponding half of the turn no-longer-owed (via boardSetOwedState), and once
+ * BOTH halves are done flips sideToMove and resets both to owed. Maintains all of
+ * CubeBoard's derived state incrementally; does NOT rebuild board.position (callers
+ * that need the string call boardRefreshPosition explicitly -- search never does). */
 void applyMoveToBoard(CubeBoard *board, const Move *move);
 
 #endif

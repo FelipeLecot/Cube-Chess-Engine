@@ -2,6 +2,8 @@
 
 #include <stdlib.h>
 
+#include "attacks.h"
+
 static uint64_t PIECE_KEYS[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE][6][2];
 static uint64_t PAWN_FACING_KEYS[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE][4];
 static uint64_t CASTLING_KEYS[16];
@@ -24,6 +26,8 @@ static uint64_t randomKey(void) {
 }
 
 void initZobrist(void) {
+    initAttackTables(); // shared init hook -- see attacks.h
+
     for (int face = 0; face < BOARD_FACE_COUNT; face++) {
         for (int row = 0; row < BOARD_SIZE; row++) {
             for (int col = 0; col < BOARD_SIZE; col++) {
@@ -54,31 +58,44 @@ static int castlingIndex(CastlingRights rights) {
     return index;
 }
 
+int zobristCastlingIndex(const CastlingRights *rights) {
+    return castlingIndex(*rights);
+}
+
+uint64_t zobristSquareKey(Face face, int row, int col, PieceType type, PieceColor color) {
+    return PIECE_KEYS[face][row][col][type][color];
+}
+
+uint64_t zobristPawnFacingKey(Face face, int row, int col, Facing facing) {
+    return PAWN_FACING_KEYS[face][row][col][facing];
+}
+
+uint64_t zobristCastlingKey(int index) {
+    return CASTLING_KEYS[index];
+}
+
+uint64_t zobristEnPassantKey(Face face, int row, int col) {
+    return EN_PASSANT_KEYS[face][row][col];
+}
+
+uint64_t zobristSideToMoveKey(void) {
+    return SIDE_TO_MOVE_KEY;
+}
+
+uint64_t zobristMoveOwedKey(void) {
+    return MOVE_OWED_KEY;
+}
+
+uint64_t zobristTurnOwedKey(void) {
+    return TURN_OWED_KEY;
+}
+
 uint64_t zobristHash(const CubeBoard *board) {
-    uint64_t hash = 0;
+    return board->hash;
+}
 
-    for (int faceIndex = 0; faceIndex < BOARD_FACE_COUNT; faceIndex++) {
-        Face face = (Face)faceIndex;
-        for (int row = 0; row < BOARD_SIZE; row++) {
-            for (int col = 0; col < BOARD_SIZE; col++) {
-                BoardSquare square = boardGetSquare(board, (Square){face, row, col});
-                if (!square.occupied) continue;
-                hash ^= PIECE_KEYS[faceIndex][row][col][square.type][square.color];
-                if (square.type == PIECE_PAWN) {
-                    hash ^= PAWN_FACING_KEYS[faceIndex][row][col][square.facing];
-                }
-            }
-        }
-    }
-
-    hash ^= CASTLING_KEYS[castlingIndex(board->castling)];
-    if (board->hasEnPassantTarget) {
-        Square ep = board->enPassantTarget;
-        hash ^= EN_PASSANT_KEYS[ep.face][ep.row][ep.col];
-    }
-    if (board->sideToMove == COLOR_BLACK) hash ^= SIDE_TO_MOVE_KEY;
-    if (board->moveOwed) hash ^= MOVE_OWED_KEY;
-    if (board->turnOwed) hash ^= TURN_OWED_KEY;
-
-    return hash;
+void zobristRecomputeBoardHash(CubeBoard *board) {
+    // The full rebuild lives in board.c's single-pass recompute (it also refreshes
+    // the material/pst/king derived state) -- one implementation, two entry points.
+    boardRecomputeDerivedState(board);
 }

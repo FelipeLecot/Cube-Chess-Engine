@@ -4,7 +4,9 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "evaluation.h"
 #include "move.h"
+#include "zobrist.h"
 
 char faceToChar(Face face) {
     switch (face) {
@@ -34,13 +36,127 @@ BoardSquare boardGetSquare(const CubeBoard *board, Square square) {
     return board->squares[square.face][square.row][square.col];
 }
 
+/* XOR one occupied piece's full contribution (piece key + pawn facing key + eval
+ * counters) into or out of the derived state. sign via the two callers below. */
+static void removePieceContribution(CubeBoard *board, Square square, BoardSquare piece) {
+    board->hash ^= zobristSquareKey(square.face, square.row, square.col, piece.type, piece.color);
+    if (piece.type == PIECE_PAWN) {
+        board->hash ^= zobristPawnFacingKey(square.face, square.row, square.col, piece.facing);
+    }
+    board->materialScore[piece.color] -= evalPieceValue(piece.type);
+    board->pstScore[piece.color] -= evalCenterBonus(square.row, square.col);
+    if (piece.type == PIECE_KING && board->hasKing[piece.color]
+        && SQUARE_INDEX(board->kingSquare[piece.color]) == SQUARE_INDEX(square)) {
+        board->hasKing[piece.color] = false;
+    }
+}
+
+static void addPieceContribution(CubeBoard *board, Square square, BoardSquare piece) {
+    board->hash ^= zobristSquareKey(square.face, square.row, square.col, piece.type, piece.color);
+    if (piece.type == PIECE_PAWN) {
+        board->hash ^= zobristPawnFacingKey(square.face, square.row, square.col, piece.facing);
+    }
+    board->materialScore[piece.color] += evalPieceValue(piece.type);
+    board->pstScore[piece.color] += evalCenterBonus(square.row, square.col);
+    if (piece.type == PIECE_KING) {
+        board->hasKing[piece.color] = true;
+        board->kingSquare[piece.color] = square;
+    }
+}
+
 void boardSetSquare(CubeBoard *board, Square square, BoardSquare value) {
-    board->squares[square.face][square.row][square.col] = value;
+    BoardSquare *slot = &board->squares[square.face][square.row][square.col];
+    // Overwrites count: a capture lands on an occupied square without clearing it
+    // first (see applyMoveToBoard), so whatever is in the slot must leave the
+    // derived-state totals before the new occupant enters.
+    if (slot->occupied) removePieceContribution(board, square, *slot);
+    if (value.occupied) addPieceContribution(board, square, value);
+    *slot = value;
 }
 
 void boardClearSquare(CubeBoard *board, Square square) {
     BoardSquare empty = {0};
-    board->squares[square.face][square.row][square.col] = empty;
+    boardSetSquare(board, square, empty);
+}
+
+void boardSetCastlingRights(CubeBoard *board, CastlingRights rights) {
+    int oldIndex = zobristCastlingIndex(&board->castling);
+    int newIndex = zobristCastlingIndex(&rights);
+    if (oldIndex != newIndex) {
+        board->hash ^= zobristCastlingKey(oldIndex) ^ zobristCastlingKey(newIndex);
+    }
+    board->castling = rights;
+}
+
+void boardSetEnPassantTarget(CubeBoard *board, bool hasTarget, Square target) {
+    if (board->hasEnPassantTarget) {
+        board->hash ^= zobristEnPassantKey(board->enPassantTarget.face,
+                                           board->enPassantTarget.row, board->enPassantTarget.col);
+    }
+    board->hasEnPassantTarget = hasTarget;
+    if (hasTarget) {
+        board->enPassantTarget = target;
+        board->hash ^= zobristEnPassantKey(target.face, target.row, target.col);
+    }
+}
+
+void boardSetSideToMove(CubeBoard *board, PieceColor color) {
+    if (color != board->sideToMove) {
+        board->hash ^= zobristSideToMoveKey();
+        board->sideToMove = color;
+    }
+}
+
+void boardSetOwedState(CubeBoard *board, bool moveOwed, bool turnOwed) {
+    if (moveOwed != board->moveOwed) {
+        board->hash ^= zobristMoveOwedKey();
+        board->moveOwed = moveOwed;
+    }
+    if (turnOwed != board->turnOwed) {
+        board->hash ^= zobristTurnOwedKey();
+        board->turnOwed = turnOwed;
+    }
+}
+
+void boardRecomputeDerivedState(CubeBoard *board) {
+    uint64_t hash = 0;
+
+    for (int color = 0; color < 2; color++) {
+        board->materialScore[color] = 0;
+        board->pstScore[color] = 0;
+        board->hasKing[color] = false;
+    }
+
+    for (int faceIndex = 0; faceIndex < BOARD_FACE_COUNT; faceIndex++) {
+        Face face = (Face)faceIndex;
+        for (int row = 0; row < BOARD_SIZE; row++) {
+            for (int col = 0; col < BOARD_SIZE; col++) {
+                BoardSquare square = board->squares[faceIndex][row][col];
+                if (!square.occupied) continue;
+                hash ^= zobristSquareKey(face, row, col, square.type, square.color);
+                if (square.type == PIECE_PAWN) {
+                    hash ^= zobristPawnFacingKey(face, row, col, square.facing);
+                }
+                board->materialScore[square.color] += evalPieceValue(square.type);
+                board->pstScore[square.color] += evalCenterBonus(row, col);
+                if (square.type == PIECE_KING) {
+                    board->hasKing[square.color] = true;
+                    board->kingSquare[square.color] = (Square){face, row, col};
+                }
+            }
+        }
+    }
+
+    hash ^= zobristCastlingKey(zobristCastlingIndex(&board->castling));
+    if (board->hasEnPassantTarget) {
+        hash ^= zobristEnPassantKey(board->enPassantTarget.face, board->enPassantTarget.row,
+                                    board->enPassantTarget.col);
+    }
+    if (board->sideToMove == COLOR_BLACK) hash ^= zobristSideToMoveKey();
+    if (board->moveOwed) hash ^= zobristMoveOwedKey();
+    if (board->turnOwed) hash ^= zobristTurnOwedKey();
+
+    board->hash = hash;
 }
 
 static const Face FACE_ORDER[BOARD_FACE_COUNT] = { FACE_U, FACE_D, FACE_F, FACE_B, FACE_L, FACE_R };
@@ -196,6 +312,7 @@ CubeBoard boardFromPosition(const char *position) {
     board.turnOwed = true;
 
     if (position == NULL) {
+        boardRecomputeDerivedState(&board);
         boardRefreshPosition(&board);
         return board;
     }
@@ -254,6 +371,10 @@ CubeBoard boardFromPosition(const char *position) {
         }
     }
 
+    // The parse above mixes boardSetSquare calls (which maintain derived state) with
+    // direct field writes (castling/ep/sideToMove -- which don't), so finish with one
+    // authoritative full recompute before the canonical string is built.
+    boardRecomputeDerivedState(&board);
     boardRefreshPosition(&board);
     return board;
 }

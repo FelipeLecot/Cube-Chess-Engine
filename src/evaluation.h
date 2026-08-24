@@ -18,4 +18,14 @@
  * like a typical raw evaluation function. */
 int evaluatePosition(const CubeBoard *board);
 
+/* Material + piece-square counters only -- quiescence's fast stand-pat (see
+ * evaluation.c). */
+int evaluatePositionLight(const CubeBoard *board);
+
+/* The two per-piece eval primitives board.c folds into CubeBoard's incrementally
+ * maintained materialScore/pstScore counters (see board.h). Exposed so the counters
+ * and evaluatePosition share one source of truth for the values. */
+int evalPieceValue(PieceType type);
+int evalCenterBonus(int row, int col);
+
 #endif

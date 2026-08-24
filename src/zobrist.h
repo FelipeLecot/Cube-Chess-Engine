@@ -18,11 +18,33 @@
  *     which moves are legal from an otherwise-identical board, so two boards with the
  *     same pieces but different owed-state must hash differently too, or the
  *     transposition table (see tt.h) would wrongly conflate them.
- * initZobrist() must run once before zobristHash() is called anywhere (see main.c and
+ * initZobrist() must run once before any hash use anywhere (see main.c and
  * wasm/bindings.c's wasm_init -- both native and WASM entry points already call it, a
  * holdover from when this was a stub proving the module boundary existed; now it's
- * load-bearing). */
+ * load-bearing).
+ *
+ * The hash is maintained INCREMENTALLY on CubeBoard (board->hash -- see board.h):
+ * boardSetSquare/boardClearSquare XOR piece keys in and out as squares change, and the
+ * non-square state (castling/ep/side-to-move/owed) is updated through the small
+ * board.c setter helpers that XOR the corresponding diff. zobristHash() therefore just
+ * returns the cached key; the full-rebuild path survives as
+ * zobristRecomputeBoardHash() for boardFromPosition, applyTurn's bulk mutation, and
+ * tests that cross-check incremental vs from-scratch. */
 void initZobrist(void);
 uint64_t zobristHash(const CubeBoard *board);
+
+/* Full rebuild of board->hash from the current position -- O(384), used where many
+ * squares change at once or to verify the incremental path (see test_zobrist.c). */
+void zobristRecomputeBoardHash(CubeBoard *board);
+
+/* Key primitives for board.c's incremental updates. */
+uint64_t zobristSquareKey(Face face, int row, int col, PieceType type, PieceColor color);
+uint64_t zobristPawnFacingKey(Face face, int row, int col, Facing facing);
+uint64_t zobristCastlingKey(int castlingIndex);
+uint64_t zobristEnPassantKey(Face face, int row, int col);
+uint64_t zobristSideToMoveKey(void);
+uint64_t zobristMoveOwedKey(void);
+uint64_t zobristTurnOwedKey(void);
+int zobristCastlingIndex(const CastlingRights *rights);
 
 #endif

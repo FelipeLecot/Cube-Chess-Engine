@@ -1,23 +1,140 @@
 #include "search.h"
 
 #include <string.h>
+#include <time.h>
 
+#include "attacks.h"
 #include "evaluation.h"
 #include "move.h"
 #include "movegen.h"
+#include "piece_moves.h"
 #include "tt.h"
 #include "zobrist.h"
 
 #define MIN_EVAL (-1000000)
 #define MAX_EVAL 1000000
-/* Large penalty for the side with zero legal moves. Deliberately not a rules-correct
- * checkmate/stalemate distinction (see CLAUDE.md's TODO(rules-engine) list) -- this is
- * a search leaf value only, just enough to make the search avoid/seek this state, not
- * a claim that the game is actually over. */
-#define LOSS_EVAL (-900000)
 
-static bool sameMove(const Move *a, const Move *b) {
-    return a->kind == b->kind && strcmp(a->notation, b->notation) == 0;
+/* Decisive-result scoring: MATE_SCORE is the eval the WINNER sees for having just
+ * captured the opponent's king; a win still `ply` plies away scores MATE_SCORE - ply,
+ * so the search prefers faster wins and delays losing. The name predates capture-the-
+ * king (this engine used to declare a winner via checkmate, i.e. zero legal
+ * completions while in check) and is kept as-is rather than renamed throughout --
+ * what it encodes now is "distance to a forced king capture," win or loss. Must sit
+ * comfortably inside [MIN_EVAL, MAX_EVAL], with MATE_BOUND far enough below it that
+ * any real win/loss score (ply < 128 in practice) still clears the bound -- that
+ * threshold is what tells TT store/probe apart an ordinary eval from a
+ * distance-encoded one. */
+#define MATE_SCORE 500000
+#define MATE_BOUND (MATE_SCORE - 4096)
+
+/* Quiescence search: how many extra capture/promotion plies past the horizon are
+ * allowed while resolving pending exchanges. Bounded so a position with a long chain
+ * of available captures can't recurse unboundedly. */
+#define MAX_QUIESCENCE_PLY 8
+
+/* Check extensions may push the effective searched depth at most this far past the
+ * requested maxDepth. */
+#define CHECK_EXTENSION_PLY_CAP 8
+
+/* Aspiration windows: once iterative deepening has a score, narrow each iteration's
+ * window around it; a miss falls back to a full-window re-search. Half-width in
+ * centipawns -- one pawn is plenty for adjacent-depth score movement here. */
+#define ASPIRATION_WINDOW 100
+#define ASPIRATION_MIN_DEPTH 4
+
+static long long currentTimeMs(void) {
+#if defined(__MINGW32__) || defined(__MINGW64__)
+    return (long long)((clock() * 1000LL) / CLOCKS_PER_SEC);
+#else
+    struct timespec ts;
+    timespec_get(&ts, TIME_UTC);
+    return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+#endif
+}
+
+/* Mate scores are distance-encoded (MATE_SCORE - ply), so their raw values only make
+ * sense at one specific distance from the root. Before storing, rebase to
+ * node-relative form (distance from THIS position); after probing, convert back to
+ * root-relative. Without this, an entry cached as "mate in 3" from one root leaks
+ * into another subtree at a different depth and reports a bogus mate distance there. */
+int searchEvalToNodeRelative(int eval, int ply) {
+    if (eval > MATE_BOUND) return eval + ply;
+    if (eval < -MATE_BOUND) return eval - ply;
+    return eval;
+}
+
+int searchEvalFromNodeRelative(int eval, int ply) {
+    if (eval > MATE_BOUND) return eval - ply;
+    if (eval < -MATE_BOUND) return eval + ply;
+    return eval;
+}
+
+/* ---- Move ordering ---- */
+
+/* MVV-LVA: most-valuable-victim first, least-valuable-attacker breaks ties -- the
+ * classic cheap heuristic that captures (the moves most likely to produce cutoffs)
+ * get searched early. Promotions score like big wins too. Quiet moves fall back to a
+ * per-side history table. */
+static int victimValue(const CubeBoard *board, const Move *move) {
+    BoardSquare target = boardGetSquare(board, moveToSquare(move));
+    if (!target.occupied) return 0;
+    static const int VALUES[6] = { 100, 320, 330, 500, 900, 20000 };
+    return VALUES[target.type];
+}
+
+static int attackerValue(const CubeBoard *board, const Move *move) {
+    BoardSquare mover = boardGetSquare(board, moveFromSquare(move));
+    if (!mover.occupied) return 0;
+    static const int VALUES[6] = { 100, 320, 330, 500, 900, 20000 };
+    return VALUES[mover.type];
+}
+
+static bool isCaptureMove(const CubeBoard *board, const Move *move) {
+    if (move->kind != MOVE_KIND_PIECE) return false;
+    Square to = moveToSquare(move);
+    BoardSquare target = boardGetSquare(board, to);
+    BoardSquare mover = boardGetSquare(board, moveFromSquare(move));
+    if (target.occupied && mover.occupied && target.color != mover.color) return true;
+    // En passant lands on an empty square.
+    return mover.type == PIECE_PAWN && !target.occupied && board->hasEnPassantTarget
+        && SQUARE_INDEX(board->enPassantTarget) == move->toIdx;
+}
+
+static int moveScore(const SearchContext *ctx, const CubeBoard *board,
+                     const Move *move, const Move *ttMove) {
+    if (ttMove && moveEquals(move, ttMove)) return 1 << 30;
+    if (move->kind == MOVE_KIND_LAYER_TURN) {
+        // Turns are usually quiet but numerous (~72); below captures/promotions.
+        return ctx->history[board->sideToMove][move->toIdx];
+    }
+    int score = ctx->history[board->sideToMove][move->fromIdx];
+    if (move->promotion != MOVE_NO_PROMOTION) score += 5000 + (int)move->promotion * 10;
+    if (isCaptureMove(board, move)) {
+        score += 10000 + victimValue(board, move) * 10 - attackerValue(board, move) / 10;
+    }
+    return score;
+}
+
+static void orderMoves(SearchContext *ctx, const CubeBoard *board,
+                       Move *moves, int count, const Move *ttMove) {
+    // Selection-sort descending by score: O(n^2) worst-case but n <= ~160, and only
+    // the front of the list is consumed before a cutoff ends the loop anyway.
+    for (int i = 0; i < count - 1; i++) {
+        int bestIdx = i;
+        int bestScore = moveScore(ctx, board, &moves[i], ttMove);
+        for (int j = i + 1; j < count; j++) {
+            int s = moveScore(ctx, board, &moves[j], ttMove);
+            if (s > bestScore) {
+                bestScore = s;
+                bestIdx = j;
+            }
+        }
+        if (bestIdx != i) {
+            Move tmp = moves[i];
+            moves[i] = moves[bestIdx];
+            moves[bestIdx] = tmp;
+        }
+    }
 }
 
 /* Negamax alpha-beta over half-actions (plies = one piece move OR one layer turn, not
@@ -28,59 +145,92 @@ static bool sameMove(const Move *a, const Move *b) {
  * layer-turn half, in whichever order the mover picks) belong to the SAME side, and
  * board.sideToMove only flips once both halves are done (see move.h's
  * applyMoveToBoard). So only negate/flip the window at a ply where the move actually
- * completed the turn (child.sideToMove != board.sideToMove) -- not at every ply. */
-static int negamax(CubeBoard board, int depth, int alpha, int beta, SearchContext *ctx) {
+ * completed the turn (child.sideToMove != board.sideToMove) -- not at every ply.
+ * The same asymmetry shapes PVS: the null-window re-search trick applies only along
+ * turn-completing plies (window negated), while same-side plies keep the window
+ * orientation and null-window on (alpha, alpha+1). */
+static int quiescence(CubeBoard board, int qdepth, int alpha, int beta, SearchContext *ctx);
+
+static int negamax(CubeBoard board, int depth, int ply, int alpha, int beta, SearchContext *ctx) {
     ctx->nodesSearched++;
 
     /* The transposition table persists across separate performSearch() calls (it's a
      * module-level static array, not reset per call) -- and the position right after
      * this color's first half-action is almost always already in it, stored as a
      * child node one ply shallower during the very search that just picked that first
-     * half-action a moment ago. If a TT cutoff were allowed to fire at the ROOT (depth
-     * == ctx->maxDepth), it would return before ever reaching the move-generation loop
-     * below, and ctx->bestMove -- only ever assigned inside that loop -- would stay at
-     * performSearch's empty-notation placeholder. That reads to callers as "no legal
-     * move," which for the second half-action of a turn looks exactly like the search
+     * half-action a moment ago. If a TT cutoff were allowed to fire at the ROOT, it
+     * would return before ever reaching the move-generation loop below, and
+     * ctx->bestMove -- only ever assigned inside that loop -- would stay at
+     * performSearch's empty placeholder. That reads to callers as "no legal move,"
+     * which for the second half-action of a turn looks exactly like the search
      * forgetting to make it. So the TT is only allowed to short-circuit non-root
      * nodes; at the root it's still consulted for move ordering below, just never for
-     * an early return. */
-    bool isRoot = depth == ctx->maxDepth;
+     * an early return. Root identity is tracked by ply (not depth == maxDepth) so the
+     * check extension below -- which can raise a node's effective depth -- can't make
+     * some interior node think it's the root, or vice versa. */
+    bool isRoot = ply == 0;
 
-    uint64_t hash = zobristHash(&board);
+    /* Capture-the-king terminal condition: if the side to move has no king, they've
+     * already lost -- some earlier half-action captured it. Checked before anything
+     * else (TT probe, move generation) since it's the cheapest possible test and, per
+     * board.h's hasKing/kingSquare, an O(1) read. Distance-encoded via `ply` exactly
+     * like a mate score used to be, so the search still prefers a king capture sooner
+     * over one further down the tree. This can be the ROOT itself (performSearch
+     * called on an already-decided position) -- root or not, there's no move to find,
+     * so ctx->bestMove is correctly left at performSearch's empty placeholder. */
+    if (!board.hasKing[board.sideToMove]) {
+        return -(MATE_SCORE - ply);
+    }
+
+    uint64_t hash = board.hash;
     TTEntry ttEntry;
     bool haveTTEntry = retrieveTranspositionEntry(hash, &ttEntry) != 0;
     if (!isRoot && haveTTEntry && ttEntry.depth >= depth) {
+        int ttEval = searchEvalFromNodeRelative(ttEntry.eval, ply);
         if (ttEntry.nodeType == NODE_EXACT) {
-            return ttEntry.eval;
+            return ttEval;
         } else if (ttEntry.nodeType == NODE_LOWER) {
-            if (ttEntry.eval > alpha) alpha = ttEntry.eval;
+            if (ttEval > alpha) alpha = ttEval;
         } else if (ttEntry.nodeType == NODE_UPPER) {
-            if (ttEntry.eval < beta) beta = ttEntry.eval;
+            if (ttEval < beta) beta = ttEval;
         }
-        if (alpha >= beta) return ttEntry.eval;
+        if (alpha >= beta) return ttEval;
     }
 
-    if (depth == 0) {
-        return evaluatePosition(&board);
+    // Check extension: while in check, look one ply deeper (capped so a long series
+    // of checks can't recurse unboundedly) -- check is no longer illegal to leave, but
+    // it's still tactically sharp (the position is one capture away from a king hunt),
+    // so it's worth the deeper look. kingInCheck reads the board's cached king square
+    // -- cheap enough for every node.
+    bool inCheck = false;
+    if (depth > 0 || ply < ctx->maxDepth + CHECK_EXTENSION_PLY_CAP) {
+        inCheck = kingInCheck(&board, board.sideToMove);
+        if (inCheck && ply > 0 && ply < ctx->maxDepth + CHECK_EXTENSION_PLY_CAP) depth++;
+    }
+
+    if (depth <= 0) {
+        // Horizon: hand off to quiescence so a leaf reached mid-exchange isn't
+        // evaluated with material hanging (the static eval would happily score a
+        // recapture that hasn't happened yet).
+        return quiescence(board, MAX_QUIESCENCE_PLY, alpha, beta, ctx);
     }
 
     Move moves[MAX_LEGAL_MOVES];
     int moveCount = generateLegalMoves(&board, moves, MAX_LEGAL_MOVES);
     if (moveCount == 0) {
-        return LOSS_EVAL;
+        /* Under capture-the-king rules, check never blocks a move (see movegen.h), so
+         * this is no longer "checkmate" -- it's the rare case of a side with a king
+         * still on the board but genuinely zero legal piece moves or layer turns
+         * (layer turns being ~always available makes this edge case unlikely, but not
+         * provably impossible). Scored as a flat draw, same as the classic stalemate
+         * verdict, regardless of `inCheck`: a side that's out of moves while in check
+         * hasn't lost here the way it would in standard chess -- only an actual king
+         * capture (the hasKing check above) counts as a loss now. */
+        return 0;
     }
 
-    // Move ordering: try the transposition table's recorded best move first.
-    if (haveTTEntry) {
-        for (int i = 0; i < moveCount; i++) {
-            if (sameMove(&moves[i], &ttEntry.bestMove)) {
-                Move swap = moves[0];
-                moves[0] = moves[i];
-                moves[i] = swap;
-                break;
-            }
-        }
-    }
+    orderMoves(ctx, &board, moves, moveCount,
+               haveTTEntry ? &ttEntry.bestMove : NULL);
 
     int origAlpha = alpha;
     int best = MIN_EVAL;
@@ -91,29 +241,120 @@ static int negamax(CubeBoard board, int depth, int alpha, int beta, SearchContex
         applyMoveToBoard(&child, &moves[i]);
         bool turnCompleted = (child.sideToMove != board.sideToMove);
 
-        int score = turnCompleted
-            ? -negamax(child, depth - 1, -beta, -alpha, ctx)
-            :  negamax(child, depth - 1,  alpha,  beta, ctx);
+        int score;
+        if (turnCompleted) {
+            if (i == 0) {
+                score = -negamax(child, depth - 1, ply + 1, -beta, -alpha, ctx);
+            } else {
+                // PVS scout: null-window probe first, re-search only on a fail-high.
+                score = -negamax(child, depth - 1, ply + 1, -alpha - 1, -alpha, ctx);
+                if (score > alpha && score < beta) {
+                    score = -negamax(child, depth - 1, ply + 1, -beta, -alpha, ctx);
+                }
+            }
+        } else {
+            if (i == 0) {
+                score = negamax(child, depth - 1, ply + 1, alpha, beta, ctx);
+            } else {
+                score = negamax(child, depth - 1, ply + 1, alpha, alpha + 1, ctx);
+                if (score > alpha && score < beta) {
+                    score = negamax(child, depth - 1, ply + 1, alpha, beta, ctx);
+                }
+            }
+        }
 
         if (score > best) {
             best = score;
             bestMoveHere = moves[i];
-            if (depth == ctx->maxDepth) ctx->bestMove = moves[i];
+            // ply (not depth) identifies the root: a check extension can raise an
+            // interior node's effective depth to maxDepth, and letting it write
+            // ctx->bestMove would report one of ITS moves as the root's choice.
+            if (ply == 0) ctx->bestMove = moves[i];
         }
         if (best > alpha) alpha = best;
-        if (alpha >= beta) break;
+        if (alpha >= beta) {
+            // History bonus for quiet moves that caused a cutoff -- they ordered last
+            // this time; next time they should come earlier.
+            if (moves[i].kind == MOVE_KIND_PIECE && !isCaptureMove(&board, &moves[i])) {
+                ctx->history[board.sideToMove][moves[i].fromIdx] += depth * depth;
+            } else if (moves[i].kind == MOVE_KIND_LAYER_TURN) {
+                ctx->history[board.sideToMove][moves[i].toIdx] += depth * depth;
+            }
+            break;
+        }
     }
 
     TTEntry newEntry;
     newEntry.zobristKey = hash;
     newEntry.depth = depth;
-    newEntry.eval = best;
+    newEntry.eval = searchEvalToNodeRelative(best, ply);
+    newEntry.nodeType = best <= origAlpha ? NODE_UPPER : (best >= beta ? NODE_LOWER : NODE_EXACT);
     newEntry.bestMove = bestMoveHere;
-    if (best <= origAlpha) newEntry.nodeType = NODE_UPPER;
-    else if (best >= beta) newEntry.nodeType = NODE_LOWER;
-    else newEntry.nodeType = NODE_EXACT;
     storeTranspositionEntry(&newEntry);
 
+    return best;
+}
+
+/* Quiescence search: at the horizon, resolve forced capture/promotion sequences
+ * before trusting the static eval. Without this, a depth-N leaf reached mid-exchange
+ * scores material that is actually about to be recaptured -- the classic horizon
+ * effect. Only capturing piece-moves (and promoting pawn moves, which radically
+ * change material) are explored; quiet moves end the line with a stand-pat eval.
+ *
+ * Mirrors negamax's rules faithfully where it matters:
+ *  - the same turn-completion negation rule (two half-actions of one turn belong to
+ *    the same side -- see negamax's doc comment);
+ *  - the same capture-the-king terminal condition (see negamax's hasKing check) --
+ *    quiescence can absolutely reach a position with a captured king now (a capture
+ *    move onto the king's square is an ordinary pseudo-legal capture, see
+ *    piece_moves.c, no longer prevented by any self-check filtering), so it needs the
+ *    identical guard, not the old "can't happen" assumption;
+ *  - no TT use: quiescence nodes aren't stored or probed (their values depend on the
+ *    alpha-beta window in ways the main TT's depth semantics don't model). */
+static int quiescence(CubeBoard board, int qdepth, int alpha, int beta, SearchContext *ctx) {
+    ctx->nodesSearched++;
+
+    if (!board.hasKing[board.sideToMove]) {
+        // Same terminal condition as negamax's hasKing check: the side to move has
+        // already lost its king. Not distance-encoded by ply the way negamax's is --
+        // qdepth is bounded (MAX_QUIESCENCE_PLY), so this only ever fires within that
+        // short horizon and a flat MATE_SCORE is precise enough.
+        return -MATE_SCORE;
+    }
+
+    // Light stand-pat: material + piece-square counters only (see evaluation.c) --
+    // the full eval's two pseudo-movegens per node dominated total search time.
+    int standPat = evaluatePositionLight(&board);
+    if (standPat >= beta) return standPat;
+    if (standPat > alpha) alpha = standPat;
+
+    if (qdepth <= 0) return standPat;
+
+    Move moves[MAX_LEGAL_MOVES];
+    // Captures-only generation: strictly cheaper than generating every quiet move and
+    // filtering afterward (quiet promotions are included by the generator).
+    int moveCount = board.moveOwed
+        ? generateCaptureMoves(&board, board.sideToMove, moves, MAX_LEGAL_MOVES)
+        : 0;
+
+    int best = standPat;
+    for (int i = 0; i < moveCount; i++) {
+        Square from = moveFromSquare(&moves[i]);
+        BoardSquare mover = boardGetSquare(&board, from);
+        if (!mover.occupied) continue;
+
+        CubeBoard child = board;
+        applyMoveToBoard(&child, &moves[i]);
+
+        bool turnCompleted = (child.sideToMove != board.sideToMove);
+        int score = turnCompleted
+            ? -quiescence(child, qdepth - 1, -beta, -alpha, ctx)
+            :  quiescence(child, qdepth - 1,  alpha,  beta, ctx);
+
+        if (score > best) best = score;
+        if (best > alpha) alpha = best;
+        if (alpha >= beta) break;
+    }
     return best;
 }
 
@@ -121,16 +362,26 @@ SearchResult performSearch(const CubeBoard *board, int depth) {
     if (depth < 1) depth = 1;
 
     SearchContext ctx;
-    ctx.nodesSearched = 0;
-    ctx.bestMove.kind = MOVE_KIND_PIECE;
-    ctx.bestMove.notation[0] = '\0';
+    memset(&ctx, 0, sizeof(ctx));
     ctx.maxDepth = 0;
-    ctx.onDepthComplete = NULL;
 
     int eval = 0;
+    long long searchStartMs = currentTimeMs();
     for (int d = 1; d <= depth; d++) {
         ctx.maxDepth = d;
-        eval = negamax(*board, d, MIN_EVAL, MAX_EVAL, &ctx);
+        if (d >= ASPIRATION_MIN_DEPTH) {
+            // Aspiration window around the previous iteration's score; a miss means
+            // the score moved more than expected -- redo the iteration with the full
+            // window rather than trust a bounded result.
+            int lo = eval - ASPIRATION_WINDOW;
+            int hi = eval + ASPIRATION_WINDOW;
+            eval = negamax(*board, d, 0, lo, hi, &ctx);
+            if (eval <= lo || eval >= hi) {
+                eval = negamax(*board, d, 0, MIN_EVAL, MAX_EVAL, &ctx);
+            }
+        } else {
+            eval = negamax(*board, d, 0, MIN_EVAL, MAX_EVAL, &ctx);
+        }
         if (ctx.onDepthComplete) ctx.onDepthComplete(&ctx, d);
     }
 
@@ -138,6 +389,7 @@ SearchResult performSearch(const CubeBoard *board, int depth) {
     result.bestMove = ctx.bestMove;
     result.evaluationCentipawns = eval;
     result.nodesSearched = ctx.nodesSearched;
-    result.timeMs = 0; // TODO(rules-engine): wall-clock timing not wired up yet
+    result.timeMs = (long)(currentTimeMs() - searchStartMs);
     return result;
 }
+

@@ -8,14 +8,17 @@
  * current face -- rays/jumps/steps terminate at the face's 0..7 edge, never continue
  * onto a physically adjacent face. Includes pawn double-step (from its facing-relative
  * home square), en passant capture (via board->enPassantTarget), and castling (via
- * board->castling and attacks.h's squareIsAttacked -- castling itself is filtered for
- * "does the king pass through or land on an attacked square" right here, since that's
- * intrinsic to castling's legality, not the general self-check filter movegen.c applies
- * on top). Promotion happens on application (see move.h's applyMoveToBoard), not here --
- * a pawn move onto the far edge is generated the same as any other push/capture.
- * Check-legality beyond castling's own attacked-square rule is layered on top by
- * movegen.c. Returns the number of moves written (<= maxMoves). */
+ * board->castling; rights and empty-path only -- capture-the-king rules mean check
+ * never blocks a move, so castling is not filtered for passing through or landing on
+ * an attacked square, unlike standard chess). A promoting pawn move is emitted as all
+ * four promotion variants (see move.h); the promoted type rides in the packed Move.
+ * "Pseudo-legal" and "legal" mean the same thing everywhere in this engine now -- see
+ * movegen.h's generateLegalMoves. Returns the number of moves written (<= maxMoves). */
 int generatePieceMoves(const CubeBoard *board, PieceColor sideToMove, Move *outMoves, int maxMoves);
+
+/* Forcing moves only (quiescence's candidate set): captures including en passant,
+ * promotion-captures, and quiet promotion pushes. No castling, no quiet moves. */
+int generateCaptureMoves(const CubeBoard *board, PieceColor sideToMove, Move *outMoves, int maxMoves);
 
 /* Offset/direction tables shared with attacks.c, which needs the exact same jump/ray
  * shapes to compute attacked squares (a square is attacked iff an enemy piece could

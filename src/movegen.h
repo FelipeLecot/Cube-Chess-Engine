@@ -12,13 +12,15 @@
  * generateLegalMoves for that. Returns the number of moves written (<= maxMoves). */
 int generatePseudoLegalMoves(const CubeBoard *board, Move *outMoves, int maxMoves);
 
-/* generatePseudoLegalMoves, filtered to check-legal. A turn here is two half-actions
- * (one piece move, one layer turn, either order); self-check is only validated at the
- * full-turn boundary (see move.h's applyMoveToBoard for how moveOwed/turnOwed track
- * that boundary), so only the turn-COMPLETING half is filtered here -- the first half
- * of a fresh turn is returned unfiltered (it may transiently leave the mover's own
- * king in check, to be resolved or not by the second half). Returns the number of
- * moves written (<= maxMoves). */
+/* Capture-the-king rules: every pseudo-legal move is a legal move. Leaving, or moving
+ * into, check is allowed -- it's simply risky, since the opponent can capture the
+ * exposed king on their next half-action and win outright (see search.c's hasKing
+ * terminal check and engine_ops.c's addGameOverField). There is no self-check
+ * filtering at all here; this is currently just generatePseudoLegalMoves under a
+ * second name, kept distinct because callers (search, engine_ops, tests) conceptually
+ * want "the legal moves", and a future rule that DOES filter here (if one is ever
+ * added) shouldn't require renaming every call site. Returns the number of moves
+ * written (<= maxMoves). */
 int generateLegalMoves(const CubeBoard *board, Move *outMoves, int maxMoves);
 
 #endif

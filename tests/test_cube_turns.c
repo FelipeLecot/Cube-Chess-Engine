@@ -9,7 +9,7 @@
 
 static bool hasMoveTo(const Move *moves, int count, const char *notation) {
     for (int i = 0; i < count; i++) {
-        if (strcmp(moves[i].notation, notation) == 0) return true;
+        if (testMoveIs(&moves[i], notation)) return true;
     }
     return false;
 }

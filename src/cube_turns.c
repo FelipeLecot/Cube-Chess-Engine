@@ -154,7 +154,10 @@ void applyTurn(CubeBoard *board, const char *notation) {
     int layer;
     int quarterTurns;
     if (!parseTurnNotation(notation, &axis, &layer, &quarterTurns)) return;
+    applyTurnToBoard(board, axis, layer, quarterTurns);
+}
 
+void applyTurnToBoard(CubeBoard *board, Axis axis, int layer, int quarterTurns) {
     BoardSquare snapshot[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE];
     memcpy(snapshot, board->squares, sizeof(snapshot));
 
@@ -174,28 +177,25 @@ void applyTurn(CubeBoard *board, const char *notation) {
             }
         }
     }
-    boardRefreshPosition(board);
+    // Bulk mutation bypasses boardSetSquare's incremental maintenance -- one full
+    // recompute per applied turn. (This replaced the old 256-char string rebuild,
+    // which cost far more than this O(384) pass.)
+    boardRecomputeDerivedState(board);
 }
 
 int enumerateTurns(Move *outMoves, int maxMoves) {
     int count = 0;
-    const char *modifiers[3] = { "", "'", "2" };
+    static const int QUARTER_TURNS[3] = { 1, 3, 2 }; // bare, prime ('), double (2)
 
     for (int i = 0; i < 6 && count < maxMoves; i++) {
         for (int m = 0; m < 3 && count < maxMoves; m++) {
-            outMoves[count].kind = MOVE_KIND_LAYER_TURN;
-            snprintf(outMoves[count].notation, sizeof(outMoves[count].notation), "%c%s",
-                     OUTER_MOVES[i].letter, modifiers[m]);
-            count++;
+            moveMakeTurn(&outMoves[count++], OUTER_MOVES[i].axis, OUTER_MOVES[i].layer, QUARTER_TURNS[m]);
         }
     }
     for (int i = 0; i < 3 && count < maxMoves; i++) {
         for (int depth = 1; depth <= 6 && count < maxMoves; depth++) {
             for (int m = 0; m < 3 && count < maxMoves; m++) {
-                outMoves[count].kind = MOVE_KIND_LAYER_TURN;
-                snprintf(outMoves[count].notation, sizeof(outMoves[count].notation), "%c%d%s",
-                         INNER_AXES[i].letter, depth, modifiers[m]);
-                count++;
+                moveMakeTurn(&outMoves[count++], INNER_AXES[i].axis, depth, QUARTER_TURNS[m]);
             }
         }
     }

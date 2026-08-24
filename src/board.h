@@ -2,6 +2,7 @@
 #define BOARD_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #define BOARD_FACE_COUNT 6
 #define BOARD_SIZE 8
@@ -22,11 +23,15 @@ typedef struct {
     int col; // 0..7
 } Square;
 
+/* Deliberately byte-packed: CubeBoard gets struct-copied once per move application
+ * across the entire search tree -- at 4-byte enums this struct alone made a board
+ * copy ~6.6KB instead of ~1.8KB. Enum values assigned into these fields compare
+ * against their enum constants exactly as before. */
 typedef struct {
-    bool occupied;
-    PieceType type;
-    PieceColor color;
-    Facing facing; // meaningful only when type == PIECE_PAWN
+    uint8_t occupied;
+    uint8_t type;   // PieceType
+    uint8_t color;  // PieceColor
+    uint8_t facing; // Facing -- meaningful only when type == PIECE_PAWN
 } BoardSquare;
 
 typedef struct {
@@ -50,7 +55,37 @@ typedef struct {
     bool moveOwed, turnOwed;
 
     char position[256]; // canonical encoded form -- see boardFromPosition
+
+    /* Derived state, maintained INCREMENTALLY (O(1) per square change) by
+     * boardSetSquare/boardClearSquare and the board* setter helpers below -- the
+     * search hot path used to pay for full-board rescans and a 256-char string
+     * rebuild after every single move application. Recomputed from scratch (one pass
+     * over all 384 squares) by boardRecomputeDerivedState, which is what
+     * boardFromPosition ends with and what applyTurn's bulk mutation calls; also what
+     * tests use to cross-check the incremental path.
+     * NOTE: board.position is NOT auto-refreshed on mutation anymore -- it's only
+     * rebuilt when something actually needs the string (API responses), never inside
+     * search. */
+    uint64_t hash;          // Zobrist key -- see zobrist.h
+    int materialScore[2];   // sum of evalPieceValue per color (kings contribute 0)
+    int pstScore[2];        // sum of evalCenterBonus(row,col) per color
+    bool hasKing[2];
+    Square kingSquare[2];
 } CubeBoard;
+
+/* Compact square index: face*64 + row*8 + col (0..383). Packed moves carry these
+ * instead of strings; converting back is cheap arithmetic. */
+#define SQUARE_INDEX(square) ((square).face * 64 + (square).row * 8 + (square).col)
+
+void boardSetCastlingRights(CubeBoard *board, CastlingRights rights);
+void boardSetEnPassantTarget(CubeBoard *board, bool hasTarget, Square target);
+void boardSetSideToMove(CubeBoard *board, PieceColor color);
+void boardSetOwedState(CubeBoard *board, bool moveOwed, bool turnOwed);
+
+/* Recomputes hash/material/pst/king state from squares+castling+ep+side+owed in one
+ * O(384) pass. Call after any bulk mutation that bypasses boardSetSquare (applyTurn)
+ * or at the end of parsing. */
+void boardRecomputeDerivedState(CubeBoard *board);
 
 char faceToChar(Face face);
 Face faceFromChar(char c);

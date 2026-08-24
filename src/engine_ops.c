@@ -1,5 +1,6 @@
 #include <stdlib.h>
 
+#include "attacks.h"
 #include "board.h"
 #include "engine_ops.h"
 #include "move.h"
@@ -29,10 +30,43 @@ static void applyOwedFields(cJSON *body, CubeBoard *board) {
 }
 
 static cJSON *moveToJson(const Move *move) {
+    char notation[16];
+    moveToNotation(move, notation); // packed move -> wire string, only here at the JSON boundary
     cJSON *json = cJSON_CreateObject();
     cJSON_AddStringToObject(json, "kind", move->kind == MOVE_KIND_PIECE ? "piece" : "layer-turn");
-    cJSON_AddStringToObject(json, "notation", move->notation);
+    cJSON_AddStringToObject(json, "notation", notation);
     return json;
+}
+
+/* Capture-the-king game-over detection (see docs/engine-contract.md, movegen.h): a
+ * position is decided the instant either king is missing from the board -- checked
+ * directly via board->hasKing, independent of whose turn it is or move generation,
+ * since a captured king means the capturing half-action already ended the game right
+ * then. Only if BOTH kings are still present do we fall back to generateLegalMoves:
+ * zero legal completions there is the rare true-stalemate edge case (see search.c's
+ * negamax, same two facts, same "draw" verdict). Also adds `winner` (redundant with
+ * gameOver + sideToMove, but removes an easy-to-get-backward inference from every
+ * caller) and `inCheck` (informational only now that check never blocks a move --
+ * still useful for the UI to highlight a king in danger). */
+static void addGameOverField(cJSON *json, const CubeBoard *board) {
+    if (!board->hasKing[COLOR_WHITE] || !board->hasKing[COLOR_BLACK]) {
+        cJSON_AddStringToObject(json, "gameOver", "king-captured");
+        cJSON_AddStringToObject(json, "winner", board->hasKing[COLOR_WHITE] ? "white" : "black");
+        cJSON_AddBoolToObject(json, "inCheck", false); // moot: the game is already over
+        return;
+    }
+
+    cJSON_AddBoolToObject(json, "inCheck", kingInCheck(board, board->sideToMove));
+
+    Move moves[MAX_LEGAL_MOVES];
+    int count = generateLegalMoves(board, moves, MAX_LEGAL_MOVES);
+    if (count > 0) {
+        cJSON_AddNullToObject(json, "gameOver");
+        cJSON_AddNullToObject(json, "winner");
+        return;
+    }
+    cJSON_AddStringToObject(json, "gameOver", "draw");
+    cJSON_AddNullToObject(json, "winner");
 }
 
 static char *renderAndDelete(cJSON *json) {
@@ -56,6 +90,7 @@ char *engineLegalMoves(const char *requestJson) {
     for (int i = 0; i < count; i++) {
         cJSON_AddItemToArray(movesArray, moveToJson(&moves[i]));
     }
+    addGameOverField(json, &board);
     cJSON_AddStringToObject(json, "generatedBy", "engine-stub");
 
     if (body) cJSON_Delete(body);
@@ -80,6 +115,7 @@ char *engineAnalyze(const char *requestJson) {
     cJSON_AddNumberToObject(json, "depth", depth);
     cJSON_AddNumberToObject(json, "evaluationCentipawns", result.evaluationCentipawns);
     cJSON_AddItemToObject(json, "bestMove", moveToJson(&result.bestMove));
+    addGameOverField(json, &board);
     cJSON_AddNumberToObject(json, "nodesSearched", (double)result.nodesSearched);
     cJSON_AddNumberToObject(json, "timeMs", (double)result.timeMs);
 

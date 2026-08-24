@@ -1,6 +1,5 @@
 #include "movegen.h"
 
-#include "attacks.h"
 #include "cube_turns.h"
 #include "move.h"
 #include "piece_moves.h"
@@ -16,24 +15,17 @@ int generatePseudoLegalMoves(const CubeBoard *board, Move *outMoves, int maxMove
     return count;
 }
 
+/* Capture-the-king rules (see docs/engine-contract.md): leaving, or moving into,
+ * check is legal -- it's simply risky, since the opponent can capture the king on
+ * their next half-action and win outright (see search.c's hasKing terminal check and
+ * engine_ops.c's addGameOverField). So every pseudo-legal move IS a legal move; there
+ * is no self-check filtering here at all. This used to filter out any turn-completing
+ * half-action that left the mover's own king in check -- removed along with the
+ * "checkmate never actually triggers because a layer turn almost always has an
+ * escape" problem that filtering caused. attacks.h's kingInCheck/squareIsAttacked
+ * still exist and still matter -- just as informational queries (an `inCheck` flag
+ * for callers, and a term in evaluation.c's king-safety scoring) rather than a
+ * legality gate. */
 int generateLegalMoves(const CubeBoard *board, Move *outMoves, int maxMoves) {
-    Move pseudo[MAX_LEGAL_MOVES];
-    int n = generatePseudoLegalMoves(board, pseudo, MAX_LEGAL_MOVES);
-
-    bool isSecondHalf = (board->moveOwed != board->turnOwed);
-    if (!isSecondHalf) {
-        int copyCount = n < maxMoves ? n : maxMoves;
-        for (int i = 0; i < copyCount; i++) outMoves[i] = pseudo[i];
-        return copyCount;
-    }
-
-    int kept = 0;
-    for (int i = 0; i < n && kept < maxMoves; i++) {
-        CubeBoard copy = *board;
-        applyMoveToBoard(&copy, &pseudo[i]);
-        if (!kingInCheck(&copy, board->sideToMove)) {
-            outMoves[kept++] = pseudo[i];
-        }
-    }
-    return kept;
+    return generatePseudoLegalMoves(board, outMoves, maxMoves);
 }

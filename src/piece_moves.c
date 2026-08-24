@@ -2,17 +2,28 @@
 
 #include <stdbool.h>
 
-#include "attacks.h"
-
 static bool inBounds(int row, int col) {
     return row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE;
 }
-
 static int addMove(Move *outMoves, int count, int maxMoves, Square from, Square to) {
     if (count >= maxMoves) return count;
-    outMoves[count].kind = MOVE_KIND_PIECE;
-    moveEncodePieceMove(from, to, outMoves[count].notation);
+    moveMakePiece(&outMoves[count], from, to, MOVE_NO_PROMOTION);
     return count + 1;
+}
+
+/* Same square shape as addMove, but a promoting pawn push/capture: emits all four
+ * promotion variants (queen first -- the overwhelmingly most common choice, so it
+ * should be the variant search tries first). The promoted type rides in the packed
+ * Move's promotion field; moveToNotation renders the q/r/b/n suffix at the wire
+ * boundary. */
+static const PieceType PROMOTION_CHOICES[4] = { PIECE_QUEEN, PIECE_ROOK, PIECE_BISHOP, PIECE_KNIGHT };
+
+static int addPromotionMoves(Move *outMoves, int count, int maxMoves, Square from, Square to) {
+    for (int i = 0; i < 4 && count < maxMoves; i++) {
+        moveMakePiece(&outMoves[count], from, to, PROMOTION_CHOICES[i]);
+        count++;
+    }
+    return count;
 }
 
 static void facingDelta(Facing facing, int *rowDelta, int *colDelta) {
@@ -39,29 +50,23 @@ static bool isPawnHomeSquare(Facing facing, Square from) {
     return false;
 }
 
-static int generatePawnMoves(const CubeBoard *board, Square from, BoardSquare piece, Move *outMoves, int count, int maxMoves) {
+/* Mirrors move.c's pawnReachedFarEdge: does this destination sit on the pawn's face's
+ * far edge relative to its own facing (i.e. would landing here promote)? */
+static bool pawnReachesFarEdge(Facing facing, Square to) {
+    switch (facing) {
+        case FACING_POS_ROW: return to.row == BOARD_SIZE - 1;
+        case FACING_NEG_ROW: return to.row == 0;
+        case FACING_POS_COL: return to.col == BOARD_SIZE - 1;
+        case FACING_NEG_COL: return to.col == 0;
+    }
+    return false;
+}
+
+/* Pawn diagonal captures (and promotion-captures) -- shared by full and
+ * captures-only generation. */
+static int generatePawnDiagonals(const CubeBoard *board, Square from, BoardSquare piece, Move *outMoves, int count, int maxMoves) {
     int rowDelta = 0, colDelta = 0;
     facingDelta(piece.facing, &rowDelta, &colDelta);
-
-    int pushRow = from.row + rowDelta, pushCol = from.col + colDelta;
-    bool singlePushEmpty = false;
-    if (inBounds(pushRow, pushCol)) {
-        Square pushSquare = {from.face, pushRow, pushCol};
-        if (!boardGetSquare(board, pushSquare).occupied) {
-            count = addMove(outMoves, count, maxMoves, from, pushSquare);
-            singlePushEmpty = true;
-        }
-    }
-
-    if (singlePushEmpty && isPawnHomeSquare(piece.facing, from)) {
-        int doubleRow = from.row + 2 * rowDelta, doubleCol = from.col + 2 * colDelta;
-        if (inBounds(doubleRow, doubleCol)) {
-            Square doubleSquare = {from.face, doubleRow, doubleCol};
-            if (!boardGetSquare(board, doubleSquare).occupied) {
-                count = addMove(outMoves, count, maxMoves, from, doubleSquare);
-            }
-        }
-    }
 
     int diagRows[2], diagCols[2];
     if (rowDelta != 0) {
@@ -81,10 +86,61 @@ static int generatePawnMoves(const CubeBoard *board, Square from, BoardSquare pi
             && board->enPassantTarget.row == diagRows[i]
             && board->enPassantTarget.col == diagCols[i];
         if ((target.occupied && target.color != piece.color) || isEnPassantTarget) {
-            count = addMove(outMoves, count, maxMoves, from, diagSquare);
+            count = pawnReachesFarEdge(piece.facing, diagSquare)
+                ? addPromotionMoves(outMoves, count, maxMoves, from, diagSquare)
+                : addMove(outMoves, count, maxMoves, from, diagSquare);
         }
     }
     return count;
+}
+
+static int generatePawnMoves(const CubeBoard *board, Square from, BoardSquare piece, Move *outMoves, int count, int maxMoves) {
+    int rowDelta = 0, colDelta = 0;
+    facingDelta(piece.facing, &rowDelta, &colDelta);
+
+    int pushRow = from.row + rowDelta, pushCol = from.col + colDelta;
+    bool singlePushEmpty = false;
+    if (inBounds(pushRow, pushCol)) {
+        Square pushSquare = {from.face, pushRow, pushCol};
+        if (!boardGetSquare(board, pushSquare).occupied) {
+            // A far-edge single push promotes -- still generated even in
+            // captures-only mode? No: quiet promotions are handled by the caller's
+            // forcing-move policy, not here; this function is full mode only.
+            count = pawnReachesFarEdge(piece.facing, pushSquare)
+                ? addPromotionMoves(outMoves, count, maxMoves, from, pushSquare)
+                : addMove(outMoves, count, maxMoves, from, pushSquare);
+            singlePushEmpty = true;
+        }
+    }
+
+    if (singlePushEmpty && isPawnHomeSquare(piece.facing, from)) {
+        int doubleRow = from.row + 2 * rowDelta, doubleCol = from.col + 2 * colDelta;
+        if (inBounds(doubleRow, doubleCol)) {
+            Square doubleSquare = {from.face, doubleRow, doubleCol};
+            if (!boardGetSquare(board, doubleSquare).occupied) {
+                count = addMove(outMoves, count, maxMoves, from, doubleSquare);
+            }
+        }
+    }
+
+    return generatePawnDiagonals(board, from, piece, outMoves, count, maxMoves);
+}
+
+/* Pawn forcing moves for captures-only generation: enemy-capture diagonals (incl.
+ * en passant and promotion-captures) plus the quiet single push when it promotes --
+ * a promotion radically changes material, so quiescence wants it. */
+static int generatePawnForcing(const CubeBoard *board, Square from, BoardSquare piece, Move *outMoves, int count, int maxMoves) {
+    int rowDelta = 0, colDelta = 0;
+    facingDelta(piece.facing, &rowDelta, &colDelta);
+
+    int pushRow = from.row + rowDelta, pushCol = from.col + colDelta;
+    if (inBounds(pushRow, pushCol)) {
+        Square pushSquare = {from.face, pushRow, pushCol};
+        if (!boardGetSquare(board, pushSquare).occupied && pawnReachesFarEdge(piece.facing, pushSquare)) {
+            count = addPromotionMoves(outMoves, count, maxMoves, from, pushSquare);
+        }
+    }
+    return generatePawnDiagonals(board, from, piece, outMoves, count, maxMoves);
 }
 
 static int generateOffsetMoves(const CubeBoard *board, Square from, BoardSquare piece, const int offsets[][2], int offsetCount, Move *outMoves, int count, int maxMoves) {
@@ -101,6 +157,20 @@ static int generateOffsetMoves(const CubeBoard *board, Square from, BoardSquare 
     return count;
 }
 
+static int generateOffsetCaptures(const CubeBoard *board, Square from, BoardSquare piece, const int offsets[][2], int offsetCount, Move *outMoves, int count, int maxMoves) {
+    for (int i = 0; i < offsetCount; i++) {
+        int row = from.row + offsets[i][0];
+        int col = from.col + offsets[i][1];
+        if (!inBounds(row, col)) continue;
+        Square to = {from.face, row, col};
+        BoardSquare target = boardGetSquare(board, to);
+        if (target.occupied && target.color != piece.color) {
+            count = addMove(outMoves, count, maxMoves, from, to);
+        }
+    }
+    return count;
+}
+
 static int generateRayMoves(const CubeBoard *board, Square from, BoardSquare piece, const int directions[][2], int directionCount, Move *outMoves, int count, int maxMoves) {
     for (int d = 0; d < directionCount; d++) {
         int row = from.row + directions[d][0];
@@ -111,6 +181,24 @@ static int generateRayMoves(const CubeBoard *board, Square from, BoardSquare pie
             if (!target.occupied) {
                 count = addMove(outMoves, count, maxMoves, from, to);
             } else {
+                if (target.color != piece.color) count = addMove(outMoves, count, maxMoves, from, to);
+                break;
+            }
+            row += directions[d][0];
+            col += directions[d][1];
+        }
+    }
+    return count;
+}
+
+static int generateRayCaptures(const CubeBoard *board, Square from, BoardSquare piece, const int directions[][2], int directionCount, Move *outMoves, int count, int maxMoves) {
+    for (int d = 0; d < directionCount; d++) {
+        int row = from.row + directions[d][0];
+        int col = from.col + directions[d][1];
+        while (inBounds(row, col)) {
+            Square to = {from.face, row, col};
+            BoardSquare target = boardGetSquare(board, to);
+            if (target.occupied) {
                 if (target.color != piece.color) count = addMove(outMoves, count, maxMoves, from, to);
                 break;
             }
@@ -139,33 +227,25 @@ static bool squaresEmptyBetween(const CubeBoard *board, Face face, int row, int 
  * which board->castling's rights guarantee (see move.h's applyMoveToBoard --
  * updateCastlingRights revokes a right the instant the king or rook isn't literally on
  * its home square, from any cause: capture, ordinary move, or a layer turn scattering
- * it elsewhere). Filters for "king doesn't start, pass through, or land on an attacked
- * square" right here, since that's intrinsic to castling's own legality -- not the
- * general leaves-your-own-king-in-check filter movegen.c applies afterward (which,
- * per Phase 2, only applies to the turn-completing half-action anyway; castling's rule
- * is stricter and unconditional). */
+ * it elsewhere). Under capture-the-king rules (see movegen.h), check never blocks a
+ * move -- including this one -- so castling is withheld only for rights/emptiness, not
+ * for being in, passing through, or landing in check. Standard chess forbids all three;
+ * this engine deliberately doesn't, for consistency with every other move. */
 static int generateCastlingMoves(const CubeBoard *board, Square kingSquare, PieceColor color, Move *outMoves, int count, int maxMoves) {
-    PieceColor opponent = (color == COLOR_WHITE) ? COLOR_BLACK : COLOR_WHITE;
     bool kingside = (color == COLOR_WHITE) ? board->castling.whiteKingside : board->castling.blackKingside;
     bool queenside = (color == COLOR_WHITE) ? board->castling.whiteQueenside : board->castling.blackQueenside;
 
-    if (squareIsAttacked(board, kingSquare, opponent)) return count; // can't castle out of check
-
     if (kingside) {
         Square rookHome = castlingRookHomeSquare(color, true);
-        Square transit = {kingSquare.face, kingSquare.row, kingSquare.col + 1};
         Square dest = {kingSquare.face, kingSquare.row, kingSquare.col + 2};
-        if (squaresEmptyBetween(board, kingSquare.face, kingSquare.row, kingSquare.col, rookHome.col)
-            && !squareIsAttacked(board, transit, opponent) && !squareIsAttacked(board, dest, opponent)) {
+        if (squaresEmptyBetween(board, kingSquare.face, kingSquare.row, kingSquare.col, rookHome.col)) {
             count = addMove(outMoves, count, maxMoves, kingSquare, dest);
         }
     }
     if (queenside) {
         Square rookHome = castlingRookHomeSquare(color, false);
-        Square transit = {kingSquare.face, kingSquare.row, kingSquare.col - 1};
         Square dest = {kingSquare.face, kingSquare.row, kingSquare.col - 2};
-        if (squaresEmptyBetween(board, kingSquare.face, kingSquare.row, kingSquare.col, rookHome.col)
-            && !squareIsAttacked(board, transit, opponent) && !squareIsAttacked(board, dest, opponent)) {
+        if (squaresEmptyBetween(board, kingSquare.face, kingSquare.row, kingSquare.col, rookHome.col)) {
             count = addMove(outMoves, count, maxMoves, kingSquare, dest);
         }
     }
@@ -214,3 +294,44 @@ int generatePieceMoves(const CubeBoard *board, PieceColor sideToMove, Move *outM
     }
     return count;
 }
+
+/* Forcing moves only -- quiescence's candidate set: captures (incl. en passant),
+ * promotion-captures, and quiet promotion pushes. No castling, no quiet moves. Same
+ * traversal shape as generatePieceMoves; the per-type capture generators are strictly
+ * cheaper than generating everything and filtering afterward. */
+int generateCaptureMoves(const CubeBoard *board, PieceColor sideToMove, Move *outMoves, int maxMoves) {
+    int count = 0;
+    for (int faceIndex = 0; faceIndex < BOARD_FACE_COUNT && count < maxMoves; faceIndex++) {
+        Face face = (Face)faceIndex;
+        for (int row = 0; row < BOARD_SIZE && count < maxMoves; row++) {
+            for (int col = 0; col < BOARD_SIZE && count < maxMoves; col++) {
+                Square from = {face, row, col};
+                BoardSquare piece = boardGetSquare(board, from);
+                if (!piece.occupied || piece.color != sideToMove) continue;
+
+                switch (piece.type) {
+                    case PIECE_PAWN:
+                        count = generatePawnForcing(board, from, piece, outMoves, count, maxMoves);
+                        break;
+                    case PIECE_KNIGHT:
+                        count = generateOffsetCaptures(board, from, piece, KNIGHT_OFFSETS, 8, outMoves, count, maxMoves);
+                        break;
+                    case PIECE_KING:
+                        count = generateOffsetCaptures(board, from, piece, KING_OFFSETS, 8, outMoves, count, maxMoves);
+                        break;
+                    case PIECE_BISHOP:
+                        count = generateRayCaptures(board, from, piece, BISHOP_DIRS, 4, outMoves, count, maxMoves);
+                        break;
+                    case PIECE_ROOK:
+                        count = generateRayCaptures(board, from, piece, ROOK_DIRS, 4, outMoves, count, maxMoves);
+                        break;
+                    case PIECE_QUEEN:
+                        count = generateRayCaptures(board, from, piece, QUEEN_DIRS, 8, outMoves, count, maxMoves);
+                        break;
+                }
+            }
+        }
+    }
+    return count;
+}
+

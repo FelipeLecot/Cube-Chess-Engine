@@ -12,7 +12,7 @@ static CubeBoard emptyBoardWhiteToMove(void) {
 
 static bool hasMoveTo(const Move *moves, int count, const char *notation) {
     for (int i = 0; i < count; i++) {
-        if (strcmp(moves[i].notation, notation) == 0) return true;
+        if (testMoveIs(&moves[i], notation)) return true;
     }
     return false;
 }
@@ -20,9 +20,35 @@ static bool hasMoveTo(const Move *moves, int count, const char *notation) {
 void runPieceMovesTests(void) {
     Move moves[64];
 
+    // Under-promotion: a pawn push landing on its face's far edge emits all FOUR
+    // promotion variants (q/r/b/n suffixes), not just the historical auto-queen.
     CubeBoard board = emptyBoardWhiteToMove();
-    boardSetSquare(&board, (Square){FACE_F, 3, 3}, (BoardSquare){true, PIECE_KNIGHT, COLOR_WHITE, FACING_POS_ROW});
+    boardSetSquare(&board, (Square){FACE_F, 6, 0}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
     int count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(hasMoveTo(moves, count, "Fa7a8q"), "promotion push generates the queen variant");
+    TEST_ASSERT(hasMoveTo(moves, count, "Fa7a8r"), "promotion push generates the rook variant");
+    TEST_ASSERT(hasMoveTo(moves, count, "Fa7a8b"), "promotion push generates the bishop variant");
+    TEST_ASSERT(hasMoveTo(moves, count, "Fa7a8n"), "promotion push generates the knight variant");
+    TEST_ASSERT_EQ_INT(count, 4, "the promoting pawn's only move shape is the four promotion variants");
+
+    // Promotion CAPTURES emit four variants too.
+    board = emptyBoardWhiteToMove();
+    boardSetSquare(&board, (Square){FACE_F, 6, 0}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
+    boardSetSquare(&board, (Square){FACE_F, 7, 1}, (BoardSquare){true, PIECE_ROOK, COLOR_BLACK, FACING_POS_ROW});
+    count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(hasMoveTo(moves, count, "Fa7b8q"), "promotion capture generates the queen variant");
+    TEST_ASSERT(hasMoveTo(moves, count, "Fa7b8n"), "promotion capture generates the knight variant");
+
+    // A pawn one step short of the far edge still generates a plain single move.
+    board = emptyBoardWhiteToMove();
+    boardSetSquare(&board, (Square){FACE_F, 5, 0}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
+    count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(hasMoveTo(moves, count, "Fa6a7") && !hasMoveTo(moves, count, "Fa6a7q"),
+        "non-promoting pawn pushes carry no promotion suffix");
+
+    board = emptyBoardWhiteToMove();
+    boardSetSquare(&board, (Square){FACE_F, 3, 3}, (BoardSquare){true, PIECE_KNIGHT, COLOR_WHITE, FACING_POS_ROW});
+    count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
     TEST_ASSERT_EQ_INT(count, 8, "knight in the middle of an empty face has 8 moves");
 
     board = emptyBoardWhiteToMove();
@@ -86,8 +112,10 @@ void runPieceMovesTests(void) {
     count = generatePieceMoves(&board, COLOR_WHITE, moves, 64);
     TEST_ASSERT(!hasMoveTo(moves, count, "Fe5f6"), "with no en-passant target, the same empty diagonal is not a move");
 
-    // Castling: generated when rights are set, the path is clear, and the king's path
-    // is unattacked; withheld when any of those fail.
+    // Castling: generated when rights are set and the path is clear. Under
+    // capture-the-king rules, check no longer blocks castling at all (see
+    // piece_moves.c's generateCastlingMoves) -- unlike standard chess, it's legal to
+    // castle out of, through, or into an attacked square.
     board = emptyBoardWhiteToMove();
     boardSetSquare(&board, (Square){FACE_F, 0, 4}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&board, (Square){FACE_F, 0, 7}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
@@ -113,7 +141,7 @@ void runPieceMovesTests(void) {
     CubeBoard attackedTransit = board;
     boardSetSquare(&attackedTransit, (Square){FACE_F, 7, 5}, (BoardSquare){true, PIECE_ROOK, COLOR_BLACK, FACING_POS_ROW});
     count = generatePieceMoves(&attackedTransit, COLOR_WHITE, moves, 64);
-    TEST_ASSERT(!hasMoveTo(moves, count, "Fe1g1"),
-        "kingside castling is withheld when the king's transit square is attacked");
-    TEST_ASSERT(hasMoveTo(moves, count, "Fe1c1"), "queenside castling is unaffected by an attack on the kingside path");
+    TEST_ASSERT(hasMoveTo(moves, count, "Fe1g1"),
+        "kingside castling is legal even though the king's transit square is attacked (capture-the-king rules)");
+    TEST_ASSERT(hasMoveTo(moves, count, "Fe1c1"), "queenside castling is unaffected either way");
 }

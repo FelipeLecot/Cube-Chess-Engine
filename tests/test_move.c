@@ -1,4 +1,5 @@
-#include <stdbool.h>
+﻿#include <stdbool.h>
+#include <string.h>
 
 #include "test_framework.h"
 #include "../src/board.h"
@@ -33,14 +34,16 @@ void runMoveTests(void) {
     TEST_ASSERT(board.moveOwed && board.turnOwed && board.sideToMove == COLOR_WHITE,
         "a freshly parsed board owes both halves, white to move");
 
-    Move pieceMove = {MOVE_KIND_PIECE, "Fa2a3"};
+    Move pieceMove;
+    TEST_ASSERT(moveFromNotation("Fa2a3", &pieceMove), "test setup decodes");
     applyMoveToBoard(&board, &pieceMove);
     TEST_ASSERT(!board.moveOwed && board.turnOwed, "after a piece move, only the turn half remains owed");
     TEST_ASSERT(board.sideToMove == COLOR_WHITE, "sideToMove has not flipped yet -- only one half is done");
     TEST_ASSERT(!boardGetSquare(&board, (Square){FACE_F, 1, 0}).occupied, "the pawn left its origin square");
     TEST_ASSERT(boardGetSquare(&board, (Square){FACE_F, 2, 0}).occupied, "the pawn arrived at its destination");
 
-    Move turnMove = {MOVE_KIND_LAYER_TURN, "U"};
+    Move turnMove;
+    TEST_ASSERT(moveFromNotation("U", &turnMove), "test setup decodes turn");
     applyMoveToBoard(&board, &turnMove);
     TEST_ASSERT(board.moveOwed && board.turnOwed, "once both halves are done, the next player owes both again");
     TEST_ASSERT(board.sideToMove == COLOR_BLACK, "sideToMove flips only once both halves of the turn are complete");
@@ -50,17 +53,56 @@ void runMoveTests(void) {
     CubeBoard promoBoard = boardFromPosition(
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w");
     boardSetSquare(&promoBoard, (Square){FACE_F, 6, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
-    Move promoMove = {MOVE_KIND_PIECE, "Fe7e8"};
+    Move promoMove;
+    TEST_ASSERT(moveFromNotation("Fe7e8", &promoMove), "test setup decodes"); // no suffix -> MOVE_NO_PROMOTION -> auto-queen
     applyMoveToBoard(&promoBoard, &promoMove);
     BoardSquare promoted = boardGetSquare(&promoBoard, (Square){FACE_F, 7, 4});
     TEST_ASSERT(promoted.occupied && promoted.type == PIECE_QUEEN && promoted.color == COLOR_WHITE,
         "a pawn reaching its face's far edge auto-promotes to a queen");
 
+    // Under-promotion: the 6-char notation suffix selects the promoted piece type --
+    // both when decoded explicitly and when applied via applyMoveToBoard.
+    Square upFrom, upTo;
+    PieceType promoType;
+    TEST_ASSERT(moveDecodePieceMoveFull("Fe7e8n", &upFrom, &upTo, &promoType),
+        "6-char promotion notation decodes");
+    TEST_ASSERT(upFrom.face == FACE_F && upFrom.row == 6 && upFrom.col == 4
+        && upTo.row == 7 && upTo.col == 4 && promoType == PIECE_KNIGHT,
+        "the suffix picks the promoted piece (n here)");
+    TEST_ASSERT(moveDecodePieceMoveFull("Fe7e8", &upFrom, &upTo, &promoType)
+        && promoType == PIECE_QUEEN,
+        "a 5-char promotion move still decodes as queen");
+    TEST_ASSERT(!moveDecodePieceMoveFull("Fe7e8x", &upFrom, &upTo, &promoType),
+        "an unknown promotion suffix is rejected");
+
+    CubeBoard underBoard = boardFromPosition(
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w");
+    boardSetSquare(&underBoard, (Square){FACE_F, 6, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
+    Move knightPromo;
+    TEST_ASSERT(moveFromNotation("Fe7e8n", &knightPromo), "test setup decodes");
+    applyMoveToBoard(&underBoard, &knightPromo);
+    BoardSquare promotedKnight = boardGetSquare(&underBoard, (Square){FACE_F, 7, 4});
+    TEST_ASSERT(promotedKnight.occupied && promotedKnight.type == PIECE_KNIGHT,
+        "applyMoveToBoard honors an under-promotion to knight");
+
+    // A Move whose promotion field holds an out-of-range value still queens --
+    // defensive fallback for moves built without a real choice.
+    CubeBoard fallbackBoard = boardFromPosition(
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w");
+    boardSetSquare(&fallbackBoard, (Square){FACE_F, 6, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
+    Move legacyMove;
+    moveMakePiece(&legacyMove, (Square){FACE_F, 6, 4}, (Square){FACE_F, 7, 4}, 99);
+    applyMoveToBoard(&fallbackBoard, &legacyMove);
+    BoardSquare fallbackPromoted = boardGetSquare(&fallbackBoard, (Square){FACE_F, 7, 4});
+    TEST_ASSERT(fallbackPromoted.occupied && fallbackPromoted.type == PIECE_QUEEN,
+        "an out-of-range promotion field falls back to auto-queen");
+
     // Double-step sets the en-passant target to the skipped square.
     CubeBoard epBoard = boardFromPosition(
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w");
     boardSetSquare(&epBoard, (Square){FACE_F, 1, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
-    Move doubleStep = {MOVE_KIND_PIECE, "Fe2e4"};
+    Move doubleStep;
+    TEST_ASSERT(moveFromNotation("Fe2e4", &doubleStep), "test setup decodes");
     applyMoveToBoard(&epBoard, &doubleStep);
     TEST_ASSERT(epBoard.hasEnPassantTarget, "a double-step sets an en-passant target");
     TEST_ASSERT(epBoard.enPassantTarget.face == FACE_F && epBoard.enPassantTarget.row == 2
@@ -74,9 +116,9 @@ void runMoveTests(void) {
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w");
     boardSetSquare(&captureBoard, (Square){FACE_F, 4, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&captureBoard, (Square){FACE_F, 4, 3}, (BoardSquare){true, PIECE_PAWN, COLOR_BLACK, FACING_NEG_ROW});
-    captureBoard.hasEnPassantTarget = true;
-    captureBoard.enPassantTarget = (Square){FACE_F, 5, 3};
-    Move enPassantCapture = {MOVE_KIND_PIECE, "Fe5d6"};
+    boardSetEnPassantTarget(&captureBoard, true, (Square){FACE_F, 5, 3});
+    Move enPassantCapture;
+    TEST_ASSERT(moveFromNotation("Fe5d6", &enPassantCapture), "test setup decodes");
     applyMoveToBoard(&captureBoard, &enPassantCapture);
     TEST_ASSERT(!boardGetSquare(&captureBoard, (Square){FACE_F, 4, 3}).occupied,
         "the captured pawn is removed even though it wasn't on the destination square");
@@ -91,7 +133,8 @@ void runMoveTests(void) {
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w KQ -");
     boardSetSquare(&castleBoard, (Square){FACE_F, 0, 4}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&castleBoard, (Square){FACE_F, 0, 7}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
-    Move castleMove = {MOVE_KIND_PIECE, "Fe1g1"};
+    Move castleMove;
+    TEST_ASSERT(moveFromNotation("Fe1g1", &castleMove), "test setup decodes");
     applyMoveToBoard(&castleBoard, &castleMove);
     BoardSquare castledKing = boardGetSquare(&castleBoard, (Square){FACE_F, 0, 6});
     BoardSquare castledRook = boardGetSquare(&castleBoard, (Square){FACE_F, 0, 5});
@@ -105,7 +148,8 @@ void runMoveTests(void) {
     boardSetSquare(&rookMoveBoard, (Square){FACE_F, 0, 4}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&rookMoveBoard, (Square){FACE_F, 0, 7}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&rookMoveBoard, (Square){FACE_F, 0, 0}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
-    Move rookMove = {MOVE_KIND_PIECE, "Fh1h4"};
+    Move rookMove;
+    TEST_ASSERT(moveFromNotation("Fh1h4", &rookMove), "test setup decodes");
     applyMoveToBoard(&rookMoveBoard, &rookMove);
     TEST_ASSERT(!rookMoveBoard.castling.whiteKingside, "moving the kingside rook off its home square revokes that right");
     TEST_ASSERT(rookMoveBoard.castling.whiteQueenside, "the queenside right survives, untouched by the kingside rook's move");
@@ -116,7 +160,8 @@ void runMoveTests(void) {
     boardSetSquare(&rookCaptureBoard, (Square){FACE_F, 0, 7}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&rookCaptureBoard, (Square){FACE_F, 0, 0}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&rookCaptureBoard, (Square){FACE_F, 4, 7}, (BoardSquare){true, PIECE_QUEEN, COLOR_BLACK, FACING_POS_ROW});
-    Move rookCapture = {MOVE_KIND_PIECE, "Fh5h1"}; // black queen captures the kingside rook
+    Move rookCapture;
+    TEST_ASSERT(moveFromNotation("Fh5h1", &rookCapture), "test setup decodes"); // black queen captures the kingside rook
     applyMoveToBoard(&rookCaptureBoard, &rookCapture);
     BoardSquare capturedSquare = boardGetSquare(&rookCaptureBoard, (Square){FACE_F, 0, 7});
     TEST_ASSERT(capturedSquare.occupied && capturedSquare.color == COLOR_BLACK,
@@ -131,8 +176,10 @@ void runMoveTests(void) {
     boardSetSquare(&turnScatterBoard, (Square){FACE_F, 0, 4}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&turnScatterBoard, (Square){FACE_F, 0, 7}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&turnScatterBoard, (Square){FACE_F, 0, 0}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
-    Move faceTurn = {MOVE_KIND_LAYER_TURN, "F"};
+    Move faceTurn;
+    TEST_ASSERT(moveFromNotation("F", &faceTurn), "test setup decodes turn");
     applyMoveToBoard(&turnScatterBoard, &faceTurn);
     TEST_ASSERT(!turnScatterBoard.castling.whiteKingside && !turnScatterBoard.castling.whiteQueenside,
         "a layer turn that rotates the king/rooks off their home squares revokes rights too, not just piece moves");
 }
+

@@ -9,20 +9,31 @@
  * constant offset that cancels out between the two sides. */
 static const int PIECE_VALUES[6] = { 100, 320, 330, 500, 900, 0 };
 
-/* Centipawns per pseudo-legal move of mobility difference, and per attacked square
- * around a king. Deliberately small relative to PIECE_VALUES -- these are tiebreakers
- * between otherwise-close positions (most importantly: between different CUBE TURN
- * choices, which never change material and would otherwise score nearly identically),
- * not terms that should ever outweigh being up a piece. */
+/* Centipawns per pseudo-legal move of mobility difference. Deliberately small
+ * relative to PIECE_VALUES -- a tiebreaker between otherwise-close positions (most
+ * importantly: between different CUBE TURN choices, which never change material and
+ * would otherwise score nearly identically), not a term that should ever outweigh
+ * being up a piece. */
 #define MOBILITY_WEIGHT 2
-#define KING_EXPOSURE_WEIGHT 8
+
+/* King safety: per attacked square around a king, weighted by the LEAST valuable
+ * attacker on that square (squareAttackerType). A pawn attacking next to the king is
+ * a real but modest nuisance; the same square hit by a queen usually means mate nets
+ * are close -- so exposure scales with attacker value instead of counting every
+ * attacked square equally. Indexed by PieceType; king attackers (weight 2) are the
+ * mildest signal of all. */
+static const int KING_EXPOSURE_BY_ATTACKER[6] = { 4, 6, 6, 8, 10, 2 };
 
 /* 0 at a face's edge, growing toward the (nonexistent, since 8 is even) center --
  * rows/cols 3 and 4 both score the highest, 2 points apart from their neighbors. */
-static int centerBonus(int row, int col) {
+int evalCenterBonus(int row, int col) {
     int rowDistanceFromCenter = row < 4 ? row : 7 - row;
     int colDistanceFromCenter = col < 4 ? col : 7 - col;
     return (rowDistanceFromCenter + colDistanceFromCenter) * 2;
+}
+
+int evalPieceValue(PieceType type) {
+    return PIECE_VALUES[type];
 }
 
 /* Pseudo-legal move count as a mobility proxy -- generatePieceMoves, not
@@ -36,9 +47,9 @@ static int mobilityScore(const CubeBoard *board, PieceColor color) {
     return generatePieceMoves(board, color, moves, MAX_LEGAL_MOVES);
 }
 
-/* How many of a king's own square plus its 8 adjacent squares `byColor` attacks -- a
- * cheap king-safety proxy that doesn't require checking full move-legality for every
- * possible king escape square. */
+/* Sum over the king's own square plus its 8 adjacent squares of an attacker-weighted
+ * exposure score -- a cheap king-safety proxy that doesn't require checking full
+ * move-legality for every possible king escape square. */
 static int kingExposure(const CubeBoard *board, Square kingSquare, PieceColor byColor) {
     int exposed = 0;
     for (int dr = -1; dr <= 1; dr++) {
@@ -46,50 +57,37 @@ static int kingExposure(const CubeBoard *board, Square kingSquare, PieceColor by
             int row = kingSquare.row + dr;
             int col = kingSquare.col + dc;
             if (row < 0 || row >= BOARD_SIZE || col < 0 || col >= BOARD_SIZE) continue;
-            if (squareIsAttacked(board, (Square){kingSquare.face, row, col}, byColor)) exposed++;
+            int attackerType = squareAttackerType(board, (Square){kingSquare.face, row, col}, byColor);
+            if (attackerType >= 0) exposed += KING_EXPOSURE_BY_ATTACKER[attackerType];
         }
     }
     return exposed;
 }
 
 int evaluatePosition(const CubeBoard *board) {
-    int score = 0;
-    Square whiteKingSquare = {0};
-    Square blackKingSquare = {0};
-    bool foundWhiteKing = false;
-    bool foundBlackKing = false;
-
-    // Material + piece-square bonus, one pass over every square -- also records each
-    // king's square along the way so kingExposure below doesn't need its own scan.
-    for (int faceIndex = 0; faceIndex < BOARD_FACE_COUNT; faceIndex++) {
-        Face face = (Face)faceIndex;
-        for (int row = 0; row < BOARD_SIZE; row++) {
-            for (int col = 0; col < BOARD_SIZE; col++) {
-                BoardSquare square = boardGetSquare(board, (Square){face, row, col});
-                if (!square.occupied) continue;
-
-                int value = PIECE_VALUES[square.type] + centerBonus(row, col);
-                score += (square.color == COLOR_WHITE) ? value : -value;
-
-                if (square.type == PIECE_KING) {
-                    if (square.color == COLOR_WHITE) {
-                        whiteKingSquare = (Square){face, row, col};
-                        foundWhiteKing = true;
-                    } else {
-                        blackKingSquare = (Square){face, row, col};
-                        foundBlackKing = true;
-                    }
-                }
-            }
-        }
-    }
+    /* Material + piece-square come from the incrementally maintained counters (see
+     * board.h) instead of rescanning all 384 squares -- boardSetSquare keeps them in
+     * sync with the hash. */
+    int score = (board->materialScore[COLOR_WHITE] + board->pstScore[COLOR_WHITE])
+        - (board->materialScore[COLOR_BLACK] + board->pstScore[COLOR_BLACK]);
 
     int whiteMobility = mobilityScore(board, COLOR_WHITE);
     int blackMobility = mobilityScore(board, COLOR_BLACK);
     score += (whiteMobility - blackMobility) * MOBILITY_WEIGHT;
 
-    if (foundWhiteKing) score -= kingExposure(board, whiteKingSquare, COLOR_BLACK) * KING_EXPOSURE_WEIGHT;
-    if (foundBlackKing) score += kingExposure(board, blackKingSquare, COLOR_WHITE) * KING_EXPOSURE_WEIGHT;
+    if (board->hasKing[COLOR_WHITE]) score -= kingExposure(board, board->kingSquare[COLOR_WHITE], COLOR_BLACK);
+    if (board->hasKing[COLOR_BLACK]) score += kingExposure(board, board->kingSquare[COLOR_BLACK], COLOR_WHITE);
 
+    return (board->sideToMove == COLOR_WHITE) ? score : -score;
+}
+
+/* Material + piece-square only -- no mobility movegen, no exposure scans. Used as
+ * quiescence's stand-pat eval: qsearch runs orders of magnitude more nodes than the
+ * main search, and its two full pseudo-movegens per node dominated the whole search.
+ * The tiebreaker terms are exactly that -- tiebreakers between near-equal positions;
+ * inside a capture sequence they're noise anyway. */
+int evaluatePositionLight(const CubeBoard *board) {
+    int score = (board->materialScore[COLOR_WHITE] + board->pstScore[COLOR_WHITE])
+        - (board->materialScore[COLOR_BLACK] + board->pstScore[COLOR_BLACK]);
     return (board->sideToMove == COLOR_WHITE) ? score : -score;
 }

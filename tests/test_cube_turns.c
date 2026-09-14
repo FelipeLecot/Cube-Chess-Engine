@@ -75,14 +75,14 @@ void runCubeTurnsTests(void) {
 
     Move turns[128];
     int turnCount = enumerateTurns(turns, 128);
-    TEST_ASSERT_EQ_INT(turnCount, 72, "enumerateTurns produces all 72 valid notations");
+    TEST_ASSERT_EQ_INT(turnCount, 48, "enumerateTurns produces all 48 valid notations (no 180s)");
     for (int i = 0; i < turnCount; i++) {
         TEST_ASSERT(turns[i].kind == MOVE_KIND_LAYER_TURN, "every enumerated turn has kind layer-turn");
     }
     TEST_ASSERT(hasMoveTo(turns, turnCount, "U"), "enumerateTurns includes U");
     TEST_ASSERT(!hasMoveTo(turns, turnCount, "Uw"), "wide turns are not supported");
     TEST_ASSERT(hasMoveTo(turns, turnCount, "U'"), "enumerateTurns includes U'");
-    TEST_ASSERT(hasMoveTo(turns, turnCount, "U2"), "enumerateTurns includes U2");
+    TEST_ASSERT(!hasMoveTo(turns, turnCount, "U2"), "180-degree turns are not a move -- never enumerated");
     // Every inner layer (1-6) turns independently -- there is no combined/paired
     // "middle slice" move on this 8-layers-per-axis board, unlike a 3x3 Rubik's cube.
     TEST_ASSERT(!hasMoveTo(turns, turnCount, "M"), "a bare M with no depth digit is not valid");
@@ -102,6 +102,9 @@ void runCubeTurnsTests(void) {
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w");
     boardSetSquare(&layerBoard, (Square){FACE_U, 0, 0}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&layerBoard, (Square){FACE_D, 0, 0}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
+    applyTurn(&layerBoard, "U2");
+    TEST_ASSERT(boardGetSquare(&layerBoard, (Square){FACE_U, 0, 0}).occupied,
+                "a 180-degree turn is not a legal move -- applyTurn(\"U2\") leaves the board unchanged");
     applyTurn(&layerBoard, "U");
     TEST_ASSERT(!boardGetSquare(&layerBoard, (Square){FACE_U, 0, 0}).occupied,
                 "the U-layer piece moved away from its original square");
@@ -124,9 +127,12 @@ void runCubeTurnsTests(void) {
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w");
     boardSetSquare(&facingBoard, (Square){FACE_F, 3, 3}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_ROW});
     applyTurn(&facingBoard, "F");
-    BoardSquare rotatedPawn = boardGetSquare(&facingBoard, (Square){FACE_F, 3, 4});
+    // F sits on the positive-z side of its axis, so bare "F" (WCA-clockwise viewed
+    // from F's own face) is the inverse of the raw +1 world-axis rotation -- see
+    // cube_turns.c's outerFaceDir. row3/col3 -> row4/col3, facing +row -> +col.
+    BoardSquare rotatedPawn = boardGetSquare(&facingBoard, (Square){FACE_F, 4, 3});
     TEST_ASSERT(rotatedPawn.occupied && rotatedPawn.type == PIECE_PAWN,
-                "pawn carried by an F turn lands on F row3 col4");
-    TEST_ASSERT(rotatedPawn.facing == FACING_NEG_COL,
-                "pawn facing rotates from +row to -col under a 90-degree F turn");
+                "pawn carried by an F turn lands on F row4 col3");
+    TEST_ASSERT(rotatedPawn.facing == FACING_POS_COL,
+                "pawn facing rotates from +row to +col under a 90-degree F turn");
 }

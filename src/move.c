@@ -44,7 +44,8 @@ void moveToNotation(const Move *move, char out[16]) {
     // Axis order must match cube_turns.c's INNER_AXES: M = x, E = y, S = z.
     static const char INNER_LETTERS[3] = { 'M', 'E', 'S' };
     size_t pos = 0;
-    if (layer == 0 || layer == BOARD_SIZE - 1) {
+    bool isOuter = (layer == 0 || layer == BOARD_SIZE - 1);
+    if (isOuter) {
         // Outer layer: which named face sits at this depth depends on the axis.
         const char pair[2] = { OUTER_LETTERS[axis][0], OUTER_LETTERS[axis][1] };
         out[pos++] = layer == 0 ? pair[1] : pair[0];
@@ -52,8 +53,13 @@ void moveToNotation(const Move *move, char out[16]) {
         out[pos++] = INNER_LETTERS[(int)axis];
         out[pos++] = (char)('0' + layer);
     }
-    if (move->promotion == 2) out[pos++] = '2';
-    else if (move->promotion == 3) out[pos++] = '\'';
+    // Undo the real-cube-notation direction correction (see cube_turns.c's
+    // outerFaceDir/innerAxisDir) to render the letter a human/client would type.
+    // move->promotion is reused to carry a turn move's raw quarterTurns (1/2/3).
+    int dir = isOuter ? outerFaceDir(layer) : innerAxisDir(axis);
+    int notationQuarterTurns = ((move->promotion * dir) % 4 + 4) % 4;
+    if (notationQuarterTurns == 2) out[pos++] = '2';
+    else if (notationQuarterTurns == 3) out[pos++] = '\'';
     out[pos] = '\0';
 }
 
@@ -67,8 +73,8 @@ bool moveDecodePieceMoveFull(const char *notation, Square *outFrom, Square *outT
     int fromRow = notation[2] - '1';
     int toCol = notation[3] - 'a';
     int toRow = notation[4] - '1';
-    if (fromCol < 0 || fromCol > 7 || fromRow < 0 || fromRow > 7) return false;
-    if (toCol < 0 || toCol > 7 || toRow < 0 || toRow > 7) return false;
+    if (fromCol < 0 || fromCol > BOARD_SIZE - 1 || fromRow < 0 || fromRow > BOARD_SIZE - 1) return false;
+    if (toCol < 0 || toCol > BOARD_SIZE - 1 || toRow < 0 || toRow > BOARD_SIZE - 1) return false;
 
     Face face = faceFromChar(notation[0]);
     outFrom->face = face;
@@ -108,7 +114,7 @@ bool moveDecodeSquare(const char *token, Square *outSquare) {
 
     int col = token[1] - 'a';
     int row = token[2] - '1';
-    if (col < 0 || col > 7 || row < 0 || row > 7) return false;
+    if (col < 0 || col > BOARD_SIZE - 1 || row < 0 || row > BOARD_SIZE - 1) return false;
 
     outSquare->face = faceFromChar(token[0]);
     outSquare->row = row;

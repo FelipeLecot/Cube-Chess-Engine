@@ -14,8 +14,8 @@
  *
  * Piece moves: fromIdx/toIdx are SQUARE_INDEX values (see board.h); promotion carries
  * the promoted PieceType for a promoting pawn move, MOVE_NO_PROMOTION otherwise.
- * Layer turns: toIdx packs axis*8+layer, promotion byte packs quarterTurns (1/2/3 --
- * see moveMakeTurn/the accessors below). */
+ * Layer turns: toIdx packs axis*BOARD_SIZE+layer, promotion byte packs quarterTurns
+ * (1/2/3 -- see moveMakeTurn/the accessors below). */
 
 #define MOVE_NO_PROMOTION 0xFF
 
@@ -33,17 +33,17 @@ typedef struct {
 
 static inline Square moveFromSquare(const Move *m) {
     Square s;
-    s.face = (Face)(m->fromIdx / 64);
-    s.row = (m->fromIdx / 8) % 8;
-    s.col = m->fromIdx % 8;
+    s.face = (Face)(m->fromIdx / BOARD_SQUARES);
+    s.row = (m->fromIdx / BOARD_SIZE) % BOARD_SIZE;
+    s.col = m->fromIdx % BOARD_SIZE;
     return s;
 }
 
 static inline Square moveToSquare(const Move *m) {
     Square s;
-    s.face = (Face)(m->toIdx / 64);
-    s.row = (m->toIdx / 8) % 8;
-    s.col = m->toIdx % 8;
+    s.face = (Face)(m->toIdx / BOARD_SQUARES);
+    s.row = (m->toIdx / BOARD_SIZE) % BOARD_SIZE;
+    s.col = m->toIdx % BOARD_SIZE;
     return s;
 }
 
@@ -57,12 +57,12 @@ static inline void moveMakePiece(Move *m, Square from, Square to, int promotion 
 static inline void moveMakeTurn(Move *m, Axis axis, int layer, int quarterTurns) {
     m->kind = MOVE_KIND_LAYER_TURN;
     m->fromIdx = MOVE_NO_PROMOTION; // unused for turns
-    m->toIdx = (uint8_t)((int)axis * 8 + layer);
+    m->toIdx = (uint8_t)((int)axis * BOARD_SIZE + layer);
     m->promotion = (uint8_t)quarterTurns;
 }
 
-static inline Axis moveTurnAxis(const Move *m) { return (Axis)(m->toIdx / 8); }
-static inline int moveTurnLayer(const Move *m) { return m->toIdx % 8; }
+static inline Axis moveTurnAxis(const Move *m) { return (Axis)(m->toIdx / BOARD_SIZE); }
+static inline int moveTurnLayer(const Move *m) { return m->toIdx % BOARD_SIZE; }
 static inline int moveTurnQuarterTurns(const Move *m) { return m->promotion; }
 
 /* Same-kind + same-everything equality -- trivial field compare now that moves carry

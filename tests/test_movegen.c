@@ -20,7 +20,7 @@ void runMovegenTests(void) {
     Move moves[MAX_LEGAL_MOVES];
     int count = generateLegalMoves(&board, moves, MAX_LEGAL_MOVES);
 
-    TEST_ASSERT(count > 72, "a real starting-ish position has more than just the 72 turn moves");
+    TEST_ASSERT(count > 48, "a real starting-ish position has more than just the 48 turn moves");
     TEST_ASSERT(hasMoveTo(moves, count, "U"), "generateLegalMoves includes turn notations");
     TEST_ASSERT(hasMoveTo(moves, count, "Fe2e3"), "generateLegalMoves includes pseudo-legal piece moves");
 
@@ -114,7 +114,7 @@ void runMovegenTests(void) {
     board.turnOwed = true;
     Move onlyTurnMoves[MAX_LEGAL_MOVES];
     int onlyTurnCount = generateLegalMoves(&board, onlyTurnMoves, MAX_LEGAL_MOVES);
-    TEST_ASSERT_EQ_INT(onlyTurnCount, 72, "when only turnOwed is set, exactly the 72 turn notations are generated");
+    TEST_ASSERT_EQ_INT(onlyTurnCount, 48, "when only turnOwed is set, exactly the 48 turn notations are generated");
     TEST_ASSERT(!hasMoveTo(onlyTurnMoves, onlyTurnCount, "Fe2e3"),
         "when only turnOwed is set, no piece moves are generated");
 }

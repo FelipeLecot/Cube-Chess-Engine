@@ -24,11 +24,13 @@ static const int PIECE_VALUES[6] = { 100, 320, 330, 500, 900, 0 };
  * mildest signal of all. */
 static const int KING_EXPOSURE_BY_ATTACKER[6] = { 4, 6, 6, 8, 10, 2 };
 
-/* 0 at a face's edge, growing toward the (nonexistent, since 8 is even) center --
- * rows/cols 3 and 4 both score the highest, 2 points apart from their neighbors. */
+/* 0 at a face's edge, growing toward the center (rows/cols 3 and 4 tie at the top for
+ * the even BOARD_SIZE=8; for other even sizes the two center rows/cols tie the same
+ * way) -- neighbors 2 points apart. */
 int evalCenterBonus(int row, int col) {
-    int rowDistanceFromCenter = row < 4 ? row : 7 - row;
-    int colDistanceFromCenter = col < 4 ? col : 7 - col;
+    int half = (BOARD_SIZE + 1) / 2;
+    int rowDistanceFromCenter = row < half ? row : (BOARD_SIZE - 1) - row;
+    int colDistanceFromCenter = col < half ? col : (BOARD_SIZE - 1) - col;
     return (rowDistanceFromCenter + colDistanceFromCenter) * 2;
 }
 
@@ -66,7 +68,7 @@ static int kingExposure(const CubeBoard *board, Square kingSquare, PieceColor by
 
 int evaluatePosition(const CubeBoard *board) {
     /* Material + piece-square come from the incrementally maintained counters (see
-     * board.h) instead of rescanning all 384 squares -- boardSetSquare keeps them in
+     * board.h) instead of rescanning the whole board -- boardSetSquare keeps them in
      * sync with the hash. */
     int score = (board->materialScore[COLOR_WHITE] + board->pstScore[COLOR_WHITE])
         - (board->materialScore[COLOR_BLACK] + board->pstScore[COLOR_BLACK]);

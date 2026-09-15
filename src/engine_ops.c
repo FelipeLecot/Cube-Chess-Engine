@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <string.h>
 
 #include "attacks.h"
 #include "board.h"
@@ -97,18 +98,75 @@ char *engineLegalMoves(const char *requestJson) {
     return renderAndDelete(json);
 }
 
+char *engineApplyMove(const char *requestJson) {
+    cJSON *body = cJSON_Parse(requestJson);
+    const char *position = body ? jsonStringField(body, "position", "") : "";
+    const char *kind = body ? jsonStringField(body, "kind", "") : "";
+    const char *notation = body ? jsonStringField(body, "notation", "") : "";
+
+    CubeBoard board = boardFromPosition(position);
+    applyOwedFields(body, &board);
+
+    Move moves[MAX_LEGAL_MOVES];
+    int count = generateLegalMoves(&board, moves, MAX_LEGAL_MOVES);
+
+    /* Match the requested notation against the generated legal moves. A bare 5-char
+     * piece request (human auto-queens, see docs/engine-contract.md) matches the
+     * matching 6-char promotion variant by prefix; exact match always wins. */
+    const Move *exact = NULL;
+    const Move *prefix = NULL;
+    size_t notationLen = strlen(notation);
+    bool requestIsTurn = strcmp(kind, "layer-turn") == 0;
+    for (int i = 0; i < count; i++) {
+        if ((moves[i].kind == MOVE_KIND_LAYER_TURN) != requestIsTurn) continue;
+        char candidate[16];
+        moveToNotation(&moves[i], candidate);
+        if (strcmp(candidate, notation) == 0) {
+            exact = &moves[i];
+            break;
+        }
+        if (!prefix && notationLen == 5 && strlen(candidate) == 6 && strncmp(candidate, notation, 5) == 0) {
+            prefix = &moves[i];
+        }
+    }
+    const Move *match = exact ? exact : prefix;
+
+    if (!match) {
+        cJSON *error = cJSON_CreateObject();
+        cJSON_AddStringToObject(error, "error", "illegal-or-unknown-move");
+        if (body) cJSON_Delete(body);
+        return renderAndDelete(error);
+    }
+
+    applyMoveToBoard(&board, match);
+    boardRefreshPosition(&board);
+
+    cJSON *json = cJSON_CreateObject();
+    cJSON_AddStringToObject(json, "position", board.position);
+    cJSON_AddStringToObject(json, "sideToMove", board.sideToMove == COLOR_WHITE ? "white" : "black");
+    cJSON_AddBoolToObject(json, "moveOwed", board.moveOwed);
+    cJSON_AddBoolToObject(json, "turnOwed", board.turnOwed);
+    addGameOverField(json, &board);
+
+    if (body) cJSON_Delete(body);
+    return renderAndDelete(json);
+}
+
 char *engineAnalyze(const char *requestJson) {
     cJSON *body = cJSON_Parse(requestJson);
     const char *position = body ? jsonStringField(body, "position", "") : "";
     int depth = 1;
+    long maxTimeMs = 0; // 0 = unlimited (the pre-budget behavior)
     if (body) {
         cJSON *depthField = cJSON_GetObjectItemCaseSensitive(body, "depth");
         if (depthField && cJSON_IsNumber(depthField)) depth = depthField->valueint;
+        cJSON *timeField = cJSON_GetObjectItemCaseSensitive(body, "maxTimeMs");
+        if (timeField && cJSON_IsNumber(timeField)) maxTimeMs = (long)timeField->valuedouble;
     }
 
     CubeBoard board = boardFromPosition(position);
     applyOwedFields(body, &board);
-    SearchResult result = performSearch(&board, depth);
+    SearchResult result = performSearchWithTime(&board, depth, maxTimeMs);
 
     cJSON *json = cJSON_CreateObject();
     cJSON_AddStringToObject(json, "position", board.position);

@@ -44,6 +44,13 @@ static void handleAnalyze(const HttpRequest *req, HttpResponse *res) {
     writeRawJsonResponse(res, 200, engineAnalyze(req->body));
 }
 
+static void handleApplyMove(const HttpRequest *req, HttpResponse *res) {
+    /* /apply-move answers 200 even for a rejected move -- the rejection is signaled
+     * by the JSON body's "error" field (see engine_ops.h), so the caller can inspect
+     * it without a second parse. */
+    writeRawJsonResponse(res, 200, engineApplyMove(req->body));
+}
+
 int main(void) {
     initZobrist();
 
@@ -54,6 +61,7 @@ int main(void) {
         {"GET", "/ready", handleReady},
         {"POST", "/legal-moves", handleLegalMoves},
         {"POST", "/analyze", handleAnalyze},
+        {"POST", "/apply-move", handleApplyMove},
     };
 
     return runHttpServer(config.host, config.port, routes, sizeof(routes) / sizeof(routes[0]));

@@ -162,12 +162,29 @@ void boardRecomputeDerivedState(CubeBoard *board) {
 static const Face FACE_ORDER[BOARD_FACE_COUNT] = { FACE_U, FACE_D, FACE_F, FACE_B, FACE_L, FACE_R };
 
 Square castlingKingHomeSquare(PieceColor color) {
-    return color == COLOR_WHITE ? (Square){FACE_F, 0, 4} : (Square){FACE_B, 7, 4};
+#if BOARD_SIZE == 8
+    return color == COLOR_WHITE ? (Square){FACE_F, 0, 3} : (Square){FACE_B, 7, 3};
+#else
+    // No designed starting layout exists for other sizes -- fall back to size-derived
+    // squares (king centered, home row 0 / BOARD_SIZE-1). Only consulted when a
+    // castling right exists, which BOARD_SIZE != 8 boards never have (see
+    // boardFromPosition's force-clear below).
+    return color == COLOR_WHITE ? (Square){FACE_F, 0, BOARD_SIZE / 2}
+                                : (Square){FACE_B, BOARD_SIZE - 1, BOARD_SIZE / 2};
+#endif
 }
 
 Square castlingRookHomeSquare(PieceColor color, bool kingside) {
+#if BOARD_SIZE == 8
     if (color == COLOR_WHITE) return kingside ? (Square){FACE_F, 0, 7} : (Square){FACE_F, 0, 0};
     return kingside ? (Square){FACE_B, 7, 7} : (Square){FACE_B, 7, 0};
+#else
+    if (color == COLOR_WHITE) {
+        return kingside ? (Square){FACE_F, 0, BOARD_SIZE - 1} : (Square){FACE_F, 0, 0};
+    }
+    return kingside ? (Square){FACE_B, BOARD_SIZE - 1, BOARD_SIZE - 1}
+                    : (Square){FACE_B, BOARD_SIZE - 1, 0};
+#endif
 }
 
 static char pieceTypeToChar(PieceType type) {
@@ -324,7 +341,7 @@ CubeBoard boardFromPosition(const char *position) {
             int col = 0;
             while (col < BOARD_SIZE && *cursor != '\0' && *cursor != '/' && *cursor != ':' && *cursor != ' ') {
                 char c = *cursor;
-                if (c >= '1' && c <= '8') {
+                if (c >= '1' && c <= '0' + BOARD_SIZE) {
                     int emptyCount = c - '0';
                     cursor++;
                     for (int i = 0; i < emptyCount && col < BOARD_SIZE; i++) {
@@ -361,6 +378,12 @@ CubeBoard boardFromPosition(const char *position) {
         board.castling = castlingFromString(tokenStart, tokenLen);
         cursor += tokenLen;
     }
+#if BOARD_SIZE != 8
+    // Castling is disabled by design for non-standard board sizes (the provisional
+    // home squares are an 8x8 mock-layout artifact) -- a malformed position carrying
+    // rights must not generate castling moves.
+    board.castling = (CastlingRights){0};
+#endif
 
     while (*cursor == ' ') cursor++;
     if (*cursor != '\0' && *cursor != '-') {

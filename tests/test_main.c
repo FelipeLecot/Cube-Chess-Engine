@@ -15,6 +15,7 @@ void runAttacksTests(void);
 void runSearchTests(void);
 void runEvaluationTests(void);
 void runDerivedStateTests(void);
+void runEngineOpsTests(void);
 
 int main(void) {
     printf("Running engine test suite...\n");
@@ -29,6 +30,7 @@ int main(void) {
     runSearchTests();
     runEvaluationTests();
     runDerivedStateTests();
+    runEngineOpsTests();
 
     printf("%d assertions, %d failures\n", testCount, testFailureCount);
     return testFailureCount > 0 ? 1 : 0;

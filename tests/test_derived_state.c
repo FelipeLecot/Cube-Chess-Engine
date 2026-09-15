@@ -15,8 +15,8 @@ void runDerivedStateTests(void) {
 
     // The mock starting layout: white on F, black on B.
     CubeBoard board = boardFromPosition(
-        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/P^P^P^P^P^P^P^P/RNBQKBNR:"
-        "rnbkqnr/pvpvpvpvpvpvpvpv/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w KQkq -");
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/P^P^P^P^P^P^P^P/RNBKQBNR:"
+        "rnbkqbnr/pvpvpvpvpvpvpvpv/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w KQkq -");
 
     unsigned int seed = 12345;
     Move moves[MAX_LEGAL_MOVES];

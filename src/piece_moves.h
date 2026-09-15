@@ -5,7 +5,7 @@
 #include "move.h"
 
 /* Pseudo-legal movement for every sideToMove-colored piece, confined to each piece's
- * current face -- rays/jumps/steps terminate at the face's 0..7 edge, never continue
+ * current face -- rays/jumps/steps terminate at the face's 0..BOARD_SIZE-1 edge, never continue
  * onto a physically adjacent face. Includes pawn double-step (from its facing-relative
  * home square), en passant capture (via board->enPassantTarget), and castling (via
  * board->castling; rights and empty-path only -- capture-the-king rules mean check

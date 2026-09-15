@@ -1,5 +1,10 @@
 CC = gcc
-CFLAGS = -O2 -Wall -Wextra -std=c11 -Ivendor/cjson -Isrc
+# BOARD_SIZE (8 = classic 8x8x8 board, 6 = the 6x6x6 no-bishops variant) is baked in
+# at compile time — one binary per size. Override on the command line (or via the
+# Dockerfile's BOARD_SIZE build arg) to build the small-board engine:
+#   make build BOARD_SIZE=6
+BOARD_SIZE ?= 8
+CFLAGS = -O2 -Wall -Wextra -std=c11 -DBOARD_SIZE=$(BOARD_SIZE) -Ivendor/cjson -Isrc
 LDFLAGS = -lpthread
 
 SRC = $(wildcard src/*.c) vendor/cjson/cJSON.c

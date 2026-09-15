@@ -10,4 +10,13 @@
 char *engineLegalMoves(const char *requestJson);
 char *engineAnalyze(const char *requestJson);
 
+/* Validates a requested half-action against the position's legal moves and, if legal,
+ * applies it server-side: the authoritative path for games played over the API (see
+ * routes/game.rs). Request: {position, kind: "piece"|"layer-turn", notation,
+ * moveOwed?, turnOwed?}. Response on success: {position (new), sideToMove, moveOwed,
+ * turnOwed, gameOver, winner, inCheck}. On an illegal/unknown move:
+ * {"error": "illegal-or-unknown-move"} -- callers should treat that field's presence
+ * as rejection. */
+char *engineApplyMove(const char *requestJson);
+
 #endif

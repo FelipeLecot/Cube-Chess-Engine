@@ -8,16 +8,16 @@ static bool inBounds(int row, int col) {
     return row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE;
 }
 
-/* Precomputed ray walks: for each of the 64 in-face origins, per direction, the exact
- * bounded sequence of (dr,dc) steps out to the face edge -- replaces per-query bounds
- * checks and stepping arithmetic on the hottest attack path. Directions are indexed
- * as the first four diagonal (bishop-like), last four orthogonal (rook-like),
+/* Precomputed ray walks: for each in-face origin (row*BOARD_SIZE+col), per direction,
+ * the exact bounded sequence of (dr,dc) steps out to the face edge -- replaces per-query
+ * bounds checks and stepping arithmetic on the hottest attack path. Directions are
+ * indexed as the first four diagonal (bishop-like), last four orthogonal (rook-like),
  * matching piece_moves.c's BISHOP_DIRS/ROOK_DIRS order. Face-independent: rays never
  * leave their own face, so only row/col matter. Built once by initAttackTables(),
  * which initZobrist() invokes (it is the engine's de-facto single init hook). */
 typedef struct { int8_t dr, dc; } Delta;
-static Delta RAY_WALKS[64][8][7];
-static int RAY_LEN[64][8];
+static Delta RAY_WALKS[BOARD_SQUARES][8][BOARD_SIZE - 1];
+static int RAY_LEN[BOARD_SQUARES][8];
 
 void initAttackTables(void) {
     static const int ALL_DIRS[8][2] = {
@@ -30,13 +30,13 @@ void initAttackTables(void) {
                 int len = 0;
                 int r = row + ALL_DIRS[d][0], c = col + ALL_DIRS[d][1];
                 while (inBounds(r, c)) {
-                    RAY_WALKS[row * 8 + col][d][len].dr = (int8_t)(r - row);
-                    RAY_WALKS[row * 8 + col][d][len].dc = (int8_t)(c - col);
+                    RAY_WALKS[row * BOARD_SIZE + col][d][len].dr = (int8_t)(r - row);
+                    RAY_WALKS[row * BOARD_SIZE + col][d][len].dc = (int8_t)(c - col);
                     len++;
                     r += ALL_DIRS[d][0];
                     c += ALL_DIRS[d][1];
                 }
-                RAY_LEN[row * 8 + col][d] = len;
+                RAY_LEN[row * BOARD_SIZE + col][d] = len;
             }
         }
     }
@@ -119,8 +119,8 @@ static int attackedByOffset(const CubeBoard *board, Square target, PieceColor by
  * dirBase/dirCount select the precomputed ray walks: 0/4 diagonals, 4/4 orthogonals. */
 static int attackedByRay(const CubeBoard *board, Square target, PieceColor byColor, PieceType primaryType, int dirBase, int dirCount) {
     ensureAttackTables();
-    const Delta (*walks)[7] = &RAY_WALKS[target.row * 8 + target.col][dirBase];
-    const int *lens = &RAY_LEN[target.row * 8 + target.col][dirBase];
+    const Delta (*walks)[BOARD_SIZE - 1] = &RAY_WALKS[target.row * BOARD_SIZE + target.col][dirBase];
+    const int *lens = &RAY_LEN[target.row * BOARD_SIZE + target.col][dirBase];
     for (int d = 0; d < dirCount; d++) {
         for (int k = 0; k < lens[d]; k++) {
             BoardSquare piece = board->squares[target.face][target.row + walks[d][k].dr][target.col + walks[d][k].dc];

@@ -5,9 +5,10 @@
 
 #include "board.h"
 
-/* Zobrist hashing over this engine's actual state space -- harder than a flat
- * 64-square engine's because a cube position isn't just "piece on square":
- *   - 6 faces x 64 squares x 6 piece types x 2 colors, the base piece/square/color key.
+/* Zobrist hashing over this engine's actual state space -- harder than a flat-board
+ * engine's because a cube position isn't just "piece on square":
+ *   - BOARD_FACE_COUNT faces x BOARD_SIZE*BOARD_SIZE squares x 6 piece types x 2
+ *     colors, the base piece/square/color key.
  *   - a second table XORed in only for pawns, keyed by Facing: two positions with
  *     identical piece placement but different pawn facing are different positions
  *     here (facing determines push/capture direction), which a flat-board engine
@@ -33,7 +34,8 @@
 void initZobrist(void);
 uint64_t zobristHash(const CubeBoard *board);
 
-/* Full rebuild of board->hash from the current position -- O(384), used where many
+/* Full rebuild of board->hash from the current position -- one pass over the whole
+ * board, used where many
  * squares change at once or to verify the incremental path (see test_zobrist.c). */
 void zobristRecomputeBoardHash(CubeBoard *board);
 

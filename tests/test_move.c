@@ -131,13 +131,13 @@ void runMoveTests(void) {
     // either) revokes the corresponding rights.
     CubeBoard castleBoard = boardFromPosition(
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w KQ -");
-    boardSetSquare(&castleBoard, (Square){FACE_F, 0, 4}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
+    boardSetSquare(&castleBoard, (Square){FACE_F, 0, 3}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&castleBoard, (Square){FACE_F, 0, 7}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
     Move castleMove;
-    TEST_ASSERT(moveFromNotation("Fe1g1", &castleMove), "test setup decodes");
+    TEST_ASSERT(moveFromNotation("Fd1f1", &castleMove), "test setup decodes");
     applyMoveToBoard(&castleBoard, &castleMove);
-    BoardSquare castledKing = boardGetSquare(&castleBoard, (Square){FACE_F, 0, 6});
-    BoardSquare castledRook = boardGetSquare(&castleBoard, (Square){FACE_F, 0, 5});
+    BoardSquare castledKing = boardGetSquare(&castleBoard, (Square){FACE_F, 0, 5});
+    BoardSquare castledRook = boardGetSquare(&castleBoard, (Square){FACE_F, 0, 4});
     TEST_ASSERT(castledKing.occupied && castledKing.type == PIECE_KING, "castling moves the king two squares");
     TEST_ASSERT(castledRook.occupied && castledRook.type == PIECE_ROOK, "castling also relocates the rook next to the king");
     TEST_ASSERT(!castleBoard.castling.whiteKingside && !castleBoard.castling.whiteQueenside,
@@ -145,7 +145,7 @@ void runMoveTests(void) {
 
     CubeBoard rookMoveBoard = boardFromPosition(
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w KQ -");
-    boardSetSquare(&rookMoveBoard, (Square){FACE_F, 0, 4}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
+    boardSetSquare(&rookMoveBoard, (Square){FACE_F, 0, 3}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&rookMoveBoard, (Square){FACE_F, 0, 7}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&rookMoveBoard, (Square){FACE_F, 0, 0}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
     Move rookMove;
@@ -156,7 +156,7 @@ void runMoveTests(void) {
 
     CubeBoard rookCaptureBoard = boardFromPosition(
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w KQ -");
-    boardSetSquare(&rookCaptureBoard, (Square){FACE_F, 0, 4}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
+    boardSetSquare(&rookCaptureBoard, (Square){FACE_F, 0, 3}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&rookCaptureBoard, (Square){FACE_F, 0, 7}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&rookCaptureBoard, (Square){FACE_F, 0, 0}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&rookCaptureBoard, (Square){FACE_F, 4, 7}, (BoardSquare){true, PIECE_QUEEN, COLOR_BLACK, FACING_POS_ROW});
@@ -173,7 +173,7 @@ void runMoveTests(void) {
 
     CubeBoard turnScatterBoard = boardFromPosition(
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w KQ -");
-    boardSetSquare(&turnScatterBoard, (Square){FACE_F, 0, 4}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
+    boardSetSquare(&turnScatterBoard, (Square){FACE_F, 0, 3}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&turnScatterBoard, (Square){FACE_F, 0, 7}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
     boardSetSquare(&turnScatterBoard, (Square){FACE_F, 0, 0}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
     Move faceTurn;

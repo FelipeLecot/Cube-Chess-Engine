@@ -42,6 +42,15 @@
 #define ASPIRATION_WINDOW 100
 #define ASPIRATION_MIN_DEPTH 4
 
+/* Killer-move bookkeeping is indexed by ply; check extensions can push plies past
+ * maxDepth, so the table is oversized and clamped rather than exact. */
+#define KILLER_PLY_CAP 24
+
+/* Abort-time sampling granularity: the wall clock is only read when nodesSearched is
+ * a multiple of this, bounding timer overhead to ~nothing while still aborting within
+ * a few thousand nodes (~a few ms) of the deadline. */
+#define TIME_CHECK_NODE_INTERVAL 2048
+
 static long long currentTimeMs(void) {
 #if defined(__MINGW32__) || defined(__MINGW64__)
     return (long long)((clock() * 1000LL) / CLOCKS_PER_SEC);
@@ -100,11 +109,32 @@ static bool isCaptureMove(const CubeBoard *board, const Move *move) {
         && SQUARE_INDEX(board->enPassantTarget) == move->toIdx;
 }
 
+/* Killer moves: quiet moves that just caused a beta cutoff AT THIS PLY. Layer turns
+ * are always quiet, and with ~72 of them per ply they were previously ordered by a
+ * history table that starts empty every search -- i.e. effectively arbitrary -- which
+ * made the turn-heavy half of the tree search many full-window re-searches. Killers
+ * are the cheap per-ply signal they otherwise lack (measured ~8x on depth-3
+ * turn-only searches). Two slots per ply is the classic setup. */
+static int killerRank(const SearchContext *ctx, int ply, const Move *move) {
+    int p = ply < KILLER_PLY_CAP ? ply : KILLER_PLY_CAP - 1;
+    if (moveEquals(move, &ctx->killers[p][0])) return 8000; // below captures (10000+)
+    if (moveEquals(move, &ctx->killers[p][1])) return 7999;
+    return -1;
+}
+
+static void recordKillerMove(SearchContext *ctx, int ply, const Move *move) {
+    if (ply >= KILLER_PLY_CAP) return;
+    ctx->killers[ply][1] = ctx->killers[ply][0];
+    ctx->killers[ply][0] = *move;
+}
+
 static int moveScore(const SearchContext *ctx, const CubeBoard *board,
-                     const Move *move, const Move *ttMove) {
+                     const Move *move, const Move *ttMove, int ply) {
     if (ttMove && moveEquals(move, ttMove)) return 1 << 30;
     if (move->kind == MOVE_KIND_LAYER_TURN) {
         // Turns are usually quiet but numerous (~72); below captures/promotions.
+        int kr = killerRank(ctx, ply, move);
+        if (kr >= 0) return kr;
         return ctx->history[board->sideToMove][move->toIdx];
     }
     int score = ctx->history[board->sideToMove][move->fromIdx];
@@ -116,14 +146,14 @@ static int moveScore(const SearchContext *ctx, const CubeBoard *board,
 }
 
 static void orderMoves(SearchContext *ctx, const CubeBoard *board,
-                       Move *moves, int count, const Move *ttMove) {
+                       Move *moves, int count, const Move *ttMove, int ply) {
     // Selection-sort descending by score: O(n^2) worst-case but n <= ~160, and only
     // the front of the list is consumed before a cutoff ends the loop anyway.
     for (int i = 0; i < count - 1; i++) {
         int bestIdx = i;
-        int bestScore = moveScore(ctx, board, &moves[i], ttMove);
+        int bestScore = moveScore(ctx, board, &moves[i], ttMove, ply);
         for (int j = i + 1; j < count; j++) {
-            int s = moveScore(ctx, board, &moves[j], ttMove);
+            int s = moveScore(ctx, board, &moves[j], ttMove, ply);
             if (s > bestScore) {
                 bestScore = s;
                 bestIdx = j;
@@ -153,6 +183,17 @@ static int quiescence(CubeBoard board, int qdepth, int alpha, int beta, SearchCo
 
 static int negamax(CubeBoard board, int depth, int ply, int alpha, int beta, SearchContext *ctx) {
     ctx->nodesSearched++;
+
+    /* Time-budget abort: sampled every TIME_CHECK_NODE_INTERVAL nodes. Once flagged,
+     * every frame unwinds immediately -- the in-flight iteration is garbage (partial
+     * alpha-beta results) and performSearch discards it wholesale; TT stores are
+     * suppressed while aborted so the poisoned subtree can't pollute the table. */
+    if (!ctx->aborted && ctx->abortAllowed &&
+        (ctx->nodesSearched & (TIME_CHECK_NODE_INTERVAL - 1)) == 0 &&
+        currentTimeMs() >= ctx->deadlineMs) {
+        ctx->aborted = true;
+    }
+    if (ctx->aborted) return 0;
 
     /* The transposition table persists across separate performSearch() calls (it's a
      * module-level static array, not reset per call) -- and the position right after
@@ -230,7 +271,7 @@ static int negamax(CubeBoard board, int depth, int ply, int alpha, int beta, Sea
     }
 
     orderMoves(ctx, &board, moves, moveCount,
-               haveTTEntry ? &ttEntry.bestMove : NULL);
+               haveTTEntry ? &ttEntry.bestMove : NULL, ply);
 
     int origAlpha = alpha;
     int best = MIN_EVAL;
@@ -279,6 +320,7 @@ static int negamax(CubeBoard board, int depth, int ply, int alpha, int beta, Sea
                 ctx->history[board.sideToMove][moves[i].fromIdx] += depth * depth;
             } else if (moves[i].kind == MOVE_KIND_LAYER_TURN) {
                 ctx->history[board.sideToMove][moves[i].toIdx] += depth * depth;
+                recordKillerMove(ctx, ply, &moves[i]);
             }
             break;
         }
@@ -290,7 +332,9 @@ static int negamax(CubeBoard board, int depth, int ply, int alpha, int beta, Sea
     newEntry.eval = searchEvalToNodeRelative(best, ply);
     newEntry.nodeType = best <= origAlpha ? NODE_UPPER : (best >= beta ? NODE_LOWER : NODE_EXACT);
     newEntry.bestMove = bestMoveHere;
-    storeTranspositionEntry(&newEntry);
+    // An aborted subtree's evals came from cut-off alpha-beta results -- storing them
+    // would poison the table for later iterations and later searches.
+    if (!ctx->aborted) storeTranspositionEntry(&newEntry);
 
     return best;
 }
@@ -313,6 +357,9 @@ static int negamax(CubeBoard board, int depth, int ply, int alpha, int beta, Sea
  *    alpha-beta window in ways the main TT's depth semantics don't model). */
 static int quiescence(CubeBoard board, int qdepth, int alpha, int beta, SearchContext *ctx) {
     ctx->nodesSearched++;
+
+    // Same time-budget unwinding as negamax (value discarded either way).
+    if (ctx->aborted) return 0;
 
     if (!board.hasKing[board.sideToMove]) {
         // Same terminal condition as negamax's hasKing check: the side to move has
@@ -359,16 +406,38 @@ static int quiescence(CubeBoard board, int qdepth, int alpha, int beta, SearchCo
 }
 
 SearchResult performSearch(const CubeBoard *board, int depth) {
+    return performSearchWithTime(board, depth, 0);
+}
+
+SearchResult performSearchWithTime(const CubeBoard *board, int depth, long maxTimeMs) {
     if (depth < 1) depth = 1;
 
     SearchContext ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.maxDepth = 0;
+    ctx.timeBudgetMs = maxTimeMs > 0 ? (long long)maxTimeMs : 0;
 
     int eval = 0;
+    /* The completed-iteration snapshot: an aborted iteration's ctx.bestMove/eval are
+     * partial alpha-beta results and must never reach the caller, so whatever the
+     * last fully-finished iteration produced is what gets reported. The very first
+     * iteration is never abortable (see abortAllowed below), so haveCompleted is
+     * always true by the time any abort can happen -- the fallback line after the
+     * loop is pure belt-and-braces. */
+    int completedEval = 0;
+    Move completedBest;
+    memset(&completedBest, 0, sizeof(completedBest));
+    bool haveCompleted = false;
+
     long long searchStartMs = currentTimeMs();
     for (int d = 1; d <= depth; d++) {
         ctx.maxDepth = d;
+        // The budget only arms once one iteration has completed: even a near-zero
+        // budget must yield a real bestMove (a root with zero moves produces none
+        // anyway, but that's a game-over fact, not a timeout).
+        ctx.abortAllowed = haveCompleted && ctx.timeBudgetMs > 0;
+        ctx.deadlineMs = searchStartMs + ctx.timeBudgetMs;
+        ctx.aborted = false;
         if (d >= ASPIRATION_MIN_DEPTH) {
             // Aspiration window around the previous iteration's score; a miss means
             // the score moved more than expected -- redo the iteration with the full
@@ -376,18 +445,22 @@ SearchResult performSearch(const CubeBoard *board, int depth) {
             int lo = eval - ASPIRATION_WINDOW;
             int hi = eval + ASPIRATION_WINDOW;
             eval = negamax(*board, d, 0, lo, hi, &ctx);
-            if (eval <= lo || eval >= hi) {
+            if (!ctx.aborted && (eval <= lo || eval >= hi)) {
                 eval = negamax(*board, d, 0, MIN_EVAL, MAX_EVAL, &ctx);
             }
         } else {
             eval = negamax(*board, d, 0, MIN_EVAL, MAX_EVAL, &ctx);
         }
+        if (ctx.aborted) break;
+        completedEval = eval;
+        completedBest = ctx.bestMove;
+        haveCompleted = true;
         if (ctx.onDepthComplete) ctx.onDepthComplete(&ctx, d);
     }
 
     SearchResult result;
-    result.bestMove = ctx.bestMove;
-    result.evaluationCentipawns = eval;
+    result.bestMove = haveCompleted ? completedBest : ctx.bestMove;
+    result.evaluationCentipawns = haveCompleted ? completedEval : eval;
     result.nodesSearched = ctx.nodesSearched;
     result.timeMs = (long)(currentTimeMs() - searchStartMs);
     return result;

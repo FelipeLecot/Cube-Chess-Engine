@@ -36,16 +36,16 @@ static void facingDelta(Facing facing, int *rowDelta, int *colDelta) {
 }
 
 /* A pawn's home square (eligible for a double-step opening push) is row 1 or col 1 for
- * a +row/+col facing (pushing "up" from a low starting rank) or row 6 / col 6 for a
- * -row/-col facing (pushing "down" from a high one) -- generalizes the standard-chess
- * "row 1 (rank 2) / row 6 (rank 7)" home rank to whichever axis this pawn's facing
- * actually pushes along. */
+ * a +row/+col facing (pushing "up" from a low starting rank) or row/col BOARD_SIZE-2
+ * for a -row/-col facing (pushing "down" from a high one) -- generalizes the
+ * standard-chess "row 1 (rank 2) / row 6 (rank 7)" home rank to whichever axis this
+ * pawn's facing actually pushes along. */
 static bool isPawnHomeSquare(Facing facing, Square from) {
     switch (facing) {
         case FACING_POS_ROW: return from.row == 1;
-        case FACING_NEG_ROW: return from.row == 6;
+        case FACING_NEG_ROW: return from.row == BOARD_SIZE - 2;
         case FACING_POS_COL: return from.col == 1;
-        case FACING_NEG_COL: return from.col == 6;
+        case FACING_NEG_COL: return from.col == BOARD_SIZE - 2;
     }
     return false;
 }

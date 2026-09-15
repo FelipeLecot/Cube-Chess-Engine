@@ -25,7 +25,7 @@ void runBoardTests(void) {
 
     const char *withPieces =
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/P^P^P^P^P^P^P^P^/RNBQKBNR:"
-        "rnbqkbnr/p^p^p^p^p^p^p^p^/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 b";
+        "rnbkqbnr/p^p^p^p^p^p^p^p^/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 b";
     CubeBoard board = boardFromPosition(withPieces);
     TEST_ASSERT(board.sideToMove == COLOR_BLACK, "side to move parses as black");
 

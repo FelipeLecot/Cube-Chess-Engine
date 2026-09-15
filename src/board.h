@@ -4,8 +4,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define BOARD_FACE_COUNT 6
+/* Central geometry knobs: 6 cube faces, each BOARD_SIZE x BOARD_SIZE squares.
+ * BOARD_SIZE can be overridden at compile time (-DBOARD_SIZE=6 for a 6x6x6 board);
+ * every in-face row/col/square-index derivation elsewhere must come from here. */
+#ifndef BOARD_SIZE
 #define BOARD_SIZE 8
+#endif
+#define BOARD_FACE_COUNT 6
+#define BOARD_SQUARES (BOARD_SIZE * BOARD_SIZE) /* squares per face */
 
 typedef enum { FACE_U = 0, FACE_D = 1, FACE_F = 2, FACE_B = 3, FACE_L = 4, FACE_R = 5 } Face;
 typedef enum { PIECE_PAWN, PIECE_KNIGHT, PIECE_BISHOP, PIECE_ROOK, PIECE_QUEEN, PIECE_KING } PieceType;
@@ -19,8 +25,8 @@ typedef enum { FACING_POS_ROW, FACING_NEG_ROW, FACING_POS_COL, FACING_NEG_COL } 
 
 typedef struct {
     Face face;
-    int row; // 0..7
-    int col; // 0..7
+    int row; // 0..BOARD_SIZE-1
+    int col; // 0..BOARD_SIZE-1
 } Square;
 
 /* Deliberately byte-packed: CubeBoard gets struct-copied once per move application
@@ -54,13 +60,19 @@ typedef struct {
      * engine_ops.c mid-turn) set these explicitly after parsing. */
     bool moveOwed, turnOwed;
 
-    char position[256]; // canonical encoded form -- see boardFromPosition
+    /* Worst-case canonical position string: every square a pawn with facing marker
+     * ("P^" = 2 chars) plus rank separators, all faces, plus the trailing
+     * " <w|b> <castling> <enPassant>" tokens. Sized from BOARD_SIZE so no legal
+     * position can ever be truncated (the old fixed [256] silently cut off
+     * pawn-heavy positions -- full-pawn boards encode to ~830 chars at size 8). */
+    char position[BOARD_FACE_COUNT * (BOARD_SIZE * 2 * BOARD_SIZE + (BOARD_SIZE - 1))
+                  + (BOARD_FACE_COUNT - 1) + 24];
 
     /* Derived state, maintained INCREMENTALLY (O(1) per square change) by
      * boardSetSquare/boardClearSquare and the board* setter helpers below -- the
-     * search hot path used to pay for full-board rescans and a 256-char string
+     * search hot path used to pay for full-board rescans and a full position-string
      * rebuild after every single move application. Recomputed from scratch (one pass
-     * over all 384 squares) by boardRecomputeDerivedState, which is what
+     * over all BOARD_FACE_COUNT*BOARD_SIZE*BOARD_SIZE squares) by
      * boardFromPosition ends with and what applyTurn's bulk mutation calls; also what
      * tests use to cross-check the incremental path.
      * NOTE: board.position is NOT auto-refreshed on mutation anymore -- it's only
@@ -73,9 +85,10 @@ typedef struct {
     Square kingSquare[2];
 } CubeBoard;
 
-/* Compact square index: face*64 + row*8 + col (0..383). Packed moves carry these
- * instead of strings; converting back is cheap arithmetic. */
-#define SQUARE_INDEX(square) ((square).face * 64 + (square).row * 8 + (square).col)
+/* Compact square index: face*(BOARD_SIZE*BOARD_SIZE) + row*BOARD_SIZE + col, i.e.
+ * 0..BOARD_FACE_COUNT*BOARD_SIZE*BOARD_SIZE-1 (0..383 at BOARD_SIZE=8). Packed moves
+ * carry these instead of strings; converting back is cheap arithmetic. */
+#define SQUARE_INDEX(square) ((square).face * BOARD_SQUARES + (square).row * BOARD_SIZE + (square).col)
 
 void boardSetCastlingRights(CubeBoard *board, CastlingRights rights);
 void boardSetEnPassantTarget(CubeBoard *board, bool hasTarget, Square target);
@@ -83,7 +96,7 @@ void boardSetSideToMove(CubeBoard *board, PieceColor color);
 void boardSetOwedState(CubeBoard *board, bool moveOwed, bool turnOwed);
 
 /* Recomputes hash/material/pst/king state from squares+castling+ep+side+owed in one
- * O(384) pass. Call after any bulk mutation that bypasses boardSetSquare (applyTurn)
+ * O(BOARD_FACE_COUNT*BOARD_SIZE*BOARD_SIZE) pass. Call after any bulk mutation that bypasses boardSetSquare (applyTurn)
  * or at the end of parsing. */
 void boardRecomputeDerivedState(CubeBoard *board);
 
@@ -92,9 +105,10 @@ Face faceFromChar(char c);
 
 /* Castling home squares -- PROVISIONAL, hardcoded to apps/web/src/mock/mockGame.ts's
  * placeholder starting layout (the only starting position that exists anywhere in this
- * repo today): white's home face is F row 0, black's is B row 7, king on col 4, rooks
- * on col 0 (queenside) / col 7 (kingside). Revisit once a real cube-chess starting
- * layout is designed. */
+ * repo today): white's home face is F row 0, black's is B row BOARD_SIZE-1, king on
+ * col 4, rooks on col 0 (queenside) / col 7 (kingside). At BOARD_SIZE=8 those are the
+ * literal values; other sizes fall back to size-derived squares (king centered, rooks
+ * on the edge columns). Revisit once a real cube-chess starting layout is designed. */
 Square castlingKingHomeSquare(PieceColor color);
 Square castlingRookHomeSquare(PieceColor color, bool kingside);
 
@@ -111,8 +125,9 @@ void boardRefreshPosition(CubeBoard *board);
 
 /* Parses the custom position grammar:
  *   <U-block>:<D-block>:<F-block>:<B-block>:<L-block>:<R-block> <sideToMove> <castling> <enPassant>
- * Each block is 8 ranks joined by '/', ranks listed row=7 down to row=0, each rank
- * listing col=0..7 left to right. A rank is digits 1-8 for empty-square runs, or a
+ * Each block is BOARD_SIZE ranks joined by '/', ranks listed row=BOARD_SIZE-1 down to
+ * row=0, each rank listing col=0..BOARD_SIZE-1 left to right. A rank is digits 1 through
+ * BOARD_SIZE for empty-square runs, or a
  * piece letter (P N B R Q K white, p n b r q k black). A pawn letter is immediately
  * followed by one facing marker: ^ = FACING_POS_ROW, v = FACING_NEG_ROW,
  * > = FACING_POS_COL, < = FACING_NEG_COL. sideToMove is 'w' or 'b'.

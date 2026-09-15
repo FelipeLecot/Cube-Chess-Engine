@@ -16,7 +16,21 @@ typedef struct SearchContext {
     /* History heuristic: per side-to-move x origin square index, a cutoff counter
      * that orders quiet moves (see search.c's moveScore/orderMoves). Zeroed per
      * performSearch call. */
-    int history[2][BOARD_FACE_COUNT * 64];
+    int history[2][BOARD_FACE_COUNT * BOARD_SQUARES];
+    /* Killer moves: two quiet moves per ply that recently caused beta cutoffs at
+     * this same ply. The ~72 layer turns (see cube_turns.c's enumerateTurns) get
+     * ~zero ordering signal from the history table (no captures among them, table
+     * starts empty per call), and the turn-only half of the search tree was measured
+     * at ~8x slower depth-3 searches without them. */
+    Move killers[24][2];
+    /* Optional wall-clock budget (milliseconds; 0 = unlimited). Once armed, negamax
+     * sets `aborted` when the deadline passes; performSearch then discards the
+     * in-flight iteration and keeps the last completed one's move/eval. Abort checks
+     * sample the clock every few thousand nodes so the syscall isn't per-node. */
+    long long timeBudgetMs;
+    long long deadlineMs;
+    bool abortAllowed;
+    bool aborted;
 } SearchContext;
 
 typedef struct {
@@ -47,5 +61,12 @@ int searchEvalFromNodeRelative(int eval, int ply);
  * doesn't alternate side to move every ply the way standard chess does -- see
  * search.c's negamax for the resulting, easy-to-get-wrong negation rule. */
 SearchResult performSearch(const CubeBoard *board, int depth);
+
+/* Same search with a wall-clock budget: stops starting new deepening iterations once
+ * maxTimeMs is exceeded (and aborts an in-flight one), keeping the last COMPLETED
+ * iteration's bestMove/eval -- so the caller always gets a real, legal move even with
+ * a tiny budget. maxTimeMs <= 0 means unlimited (performSearch calls this with 0).
+ * Result timeMs still reports total elapsed, budgeted or not. */
+SearchResult performSearchWithTime(const CubeBoard *board, int depth, long maxTimeMs);
 
 #endif

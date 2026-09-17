@@ -19,6 +19,23 @@ void runMoveTests(void) {
     TEST_ASSERT(!moveDecodePieceMove("U", &from, &to), "turn notation is not a valid piece-move notation");
     TEST_ASSERT(!moveDecodePieceMove("", &from, &to), "empty string is not a valid piece-move notation");
 
+    // Regression: packed fromIdx/toIdx must round-trip EVERY square, not just face F.
+    // They were uint8_t while SQUARE_INDEX spans 0..383, so squares on faces L (256..)
+    // and R (320..) truncated onto U/D -- every piece move generated/decoded on those
+    // faces was the wrong square. Exhaustively check all six faces.
+    for (int face = 0; face < BOARD_FACE_COUNT; face++) {
+        for (int row = 0; row < BOARD_SIZE; row++) {
+            for (int col = 0; col < BOARD_SIZE; col++) {
+                Move packed;
+                Square sq = {(Face)face, row, col};
+                moveMakePiece(&packed, sq, sq, MOVE_NO_PROMOTION);
+                Square back = moveFromSquare(&packed);
+                TEST_ASSERT((int)back.face == face && back.row == row && back.col == col,
+                    "packed piece move round-trips its square on every face (incl. L/R)");
+            }
+        }
+    }
+
     char squareToken[4];
     moveEncodeSquare((Square){FACE_F, 2, 4}, squareToken);
     TEST_ASSERT_EQ_STR(squareToken, "Fe3", "encodes a lone square");

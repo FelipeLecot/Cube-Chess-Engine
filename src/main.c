@@ -57,11 +57,11 @@ int main(void) {
     EngineConfig config = loadConfigFromEnv();
 
     static const Route routes[] = {
-        {"GET", "/health", handleHealth},
-        {"GET", "/ready", handleReady},
-        {"POST", "/legal-moves", handleLegalMoves},
-        {"POST", "/analyze", handleAnalyze},
-        {"POST", "/apply-move", handleApplyMove},
+        {"GET", "/health", handleHealth, false},
+        {"GET", "/ready", handleReady, false},
+        {"POST", "/legal-moves", handleLegalMoves, true},
+        {"POST", "/analyze", handleAnalyze, true},
+        {"POST", "/apply-move", handleApplyMove, true},
     };
 
     return runHttpServer(config.host, config.port, routes, sizeof(routes) / sizeof(routes[0]));

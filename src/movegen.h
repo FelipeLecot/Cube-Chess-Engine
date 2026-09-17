@@ -8,7 +8,8 @@
  * 384-square board (8 queens x ~27 moves = 216, plus more queens via promotion), and
  * generateLegalMoves silently truncates at maxMoves -- an imported/constructed
  * position must never lose moves. Turn notations are capped at 72/54 regardless.
- * Each Move is 4 bytes, so this costs 2KB per stack frame (see justfile's STACK_SIZE). */
+ * Each Move is 6 bytes (see move.h), so this costs 3KB per stack frame (see justfile's
+ * STACK_SIZE). */
 #define MAX_LEGAL_MOVES 512
 
 /* Pseudo-legal piece moves for board->sideToMove (only if board->moveOwed), plus every

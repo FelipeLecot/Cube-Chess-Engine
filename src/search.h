@@ -49,6 +49,12 @@ typedef struct {
 #define MATE_SCORE 500000
 #define MATE_BOUND (MATE_SCORE - 4096)
 
+/* Hard safety cap on iterative-deepening depth. A request's `depth` is caller-supplied
+ * and every negamax frame keeps several KB on the stack, so an unbounded value recursed
+ * until the stack overflowed (native segfault / WASM out-of-bounds). maxTimeMs is still
+ * the optional soft budget; this is the backstop that makes an absurd depth harmless. */
+#define MAX_SEARCH_DEPTH 64
+
 /* TT win/loss-score rebasing (see search.c): scores in the TT are stored node-relative
  * ("king capture in k from this position") while search works root-relative. Exposed
  * so the rebasing arithmetic is unit-testable without crafting transposing positions. */

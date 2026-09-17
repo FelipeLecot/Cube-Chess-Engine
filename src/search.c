@@ -411,6 +411,7 @@ SearchResult performSearch(const CubeBoard *board, int depth) {
 
 SearchResult performSearchWithTime(const CubeBoard *board, int depth, long maxTimeMs) {
     if (depth < 1) depth = 1;
+    if (depth > MAX_SEARCH_DEPTH) depth = MAX_SEARCH_DEPTH;
 
     SearchContext ctx;
     memset(&ctx, 0, sizeof(ctx));

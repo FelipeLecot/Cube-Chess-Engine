@@ -1,9 +1,15 @@
+/* strdup is POSIX, not C11: without this it's implicitly declared as returning int,
+ * which truncates the pointer on 64-bit and segfaulted the whole run under gcc/musl
+ * (the documented `make test` path via Docker). */
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../vendor/cjson/cJSON.h"
 #include "../src/engine_ops.h"
+#include "../src/search.h"
 #include "test_framework.h"
 
 /* White starting layout (mockGame.ts's placeholder): pieces on face F, plus a black
@@ -107,6 +113,18 @@ void runEngineOpsTests(void) {
     json = parseResponse(request, &rendered);
     TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(json, "error") != NULL,
         "piece move sent as layer-turn is rejected");
+    cJSON_Delete(json);
+    free(rendered);
+
+    /* An absurd caller-supplied depth is clamped, not recursed into a stack overflow.
+     * maxTimeMs keeps the test itself fast (only depth 1 is guaranteed to run). */
+    snprintf(request, sizeof(request), "{\"position\":\"%s\",\"depth\":100000,\"maxTimeMs\":1}", START);
+    rendered = engineAnalyze(request);
+    json = cJSON_Parse(rendered);
+    TEST_ASSERT(json != NULL, "analyze with an absurd depth still returns parseable JSON");
+    cJSON *depthField = cJSON_GetObjectItemCaseSensitive(json, "depth");
+    TEST_ASSERT(cJSON_IsNumber(depthField) && depthField->valueint == MAX_SEARCH_DEPTH,
+        "a requested depth above MAX_SEARCH_DEPTH is clamped");
     cJSON_Delete(json);
     free(rendered);
 }

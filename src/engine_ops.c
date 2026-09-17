@@ -163,6 +163,9 @@ char *engineAnalyze(const char *requestJson) {
         cJSON *timeField = cJSON_GetObjectItemCaseSensitive(body, "maxTimeMs");
         if (timeField && cJSON_IsNumber(timeField)) maxTimeMs = (long)timeField->valuedouble;
     }
+    // Clamp here (not just inside the search) so the echoed depth is the real bound.
+    if (depth < 1) depth = 1;
+    if (depth > MAX_SEARCH_DEPTH) depth = MAX_SEARCH_DEPTH;
 
     CubeBoard board = boardFromPosition(position);
     applyOwedFields(body, &board);

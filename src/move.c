@@ -40,7 +40,11 @@ void moveToNotation(const Move *move, char out[16]) {
     // Layer turn: outer layers are a bare letter; inner layers letter + depth digit.
     Axis axis = moveTurnAxis(move);
     int layer = moveTurnLayer(move);
-    static const char OUTER_LETTERS[3][2] = { {'U', 'D'}, {'R', 'L'}, {'F', 'B'} };
+    // Indexed by AXIS_X/AXIS_Y/AXIS_Z (see face_axes.h): U/D sit on the y axis, R/L on
+    // x, F/B on z. Getting this order wrong silently swaps U<->R and D<->L in every
+    // generated move -- the client then applies a different physical turn than the
+    // server accepted, desyncing the game (see test_cube_turns.c's axis assertions).
+    static const char OUTER_LETTERS[3][2] = { {'R', 'L'}, {'U', 'D'}, {'F', 'B'} };
     // Axis order must match cube_turns.c's INNER_AXES: M = x, E = y, S = z.
     static const char INNER_LETTERS[3] = { 'M', 'E', 'S' };
     size_t pos = 0;

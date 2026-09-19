@@ -14,6 +14,13 @@ static bool hasMoveTo(const Move *moves, int count, const char *notation) {
     return false;
 }
 
+static const Move *findMoveTo(const Move *moves, int count, const char *notation) {
+    for (int i = 0; i < count; i++) {
+        if (testMoveIs(&moves[i], notation)) return &moves[i];
+    }
+    return NULL;
+}
+
 void runCubeTurnsTests(void) {
     for (int row = 0; row < 8; row++) {
         for (int col = 0; col < 8; col++) {
@@ -97,6 +104,31 @@ void runCubeTurnsTests(void) {
     TEST_ASSERT(!hasMoveTo(turns, turnCount, "M7"), "depth digit is capped at 6 -- 7 is not a valid inner layer");
     TEST_ASSERT(!hasMoveTo(turns, turnCount, "M0"), "depth digit is at least 1 -- 0 is the outer layer (L), not inner");
     TEST_ASSERT(!hasMoveTo(turns, turnCount, "Mw"), "slice moves have no wide variant");
+
+    // Regression: each outer-face notation must name the face whose axis it turns.
+    // A swapped OUTER_LETTERS table used to encode U/D turns as "R"/"L" and vice
+    // versa -- the client then cached a legal turn under the wrong letter and sent a
+    // physically different turn than the engine applied, desyncing the game. The
+    // string-presence asserts above can't catch this (a mislabeled R still satisfies
+    // hasMoveTo(..., "U")), so assert the axis/layer behind each letter directly.
+    const Move *uMove = findMoveTo(turns, turnCount, "U");
+    TEST_ASSERT(uMove && moveTurnAxis(uMove) == AXIS_Y && moveTurnLayer(uMove) == BOARD_SIZE - 1,
+                "U notation turns the y-axis outer layer");
+    const Move *dMove = findMoveTo(turns, turnCount, "D");
+    TEST_ASSERT(dMove && moveTurnAxis(dMove) == AXIS_Y && moveTurnLayer(dMove) == 0,
+                "D notation turns the y-axis layer 0");
+    const Move *rMove = findMoveTo(turns, turnCount, "R");
+    TEST_ASSERT(rMove && moveTurnAxis(rMove) == AXIS_X && moveTurnLayer(rMove) == BOARD_SIZE - 1,
+                "R notation turns the x-axis outer layer");
+    const Move *lMove = findMoveTo(turns, turnCount, "L");
+    TEST_ASSERT(lMove && moveTurnAxis(lMove) == AXIS_X && moveTurnLayer(lMove) == 0,
+                "L notation turns the x-axis layer 0");
+    const Move *fMove = findMoveTo(turns, turnCount, "F");
+    TEST_ASSERT(fMove && moveTurnAxis(fMove) == AXIS_Z && moveTurnLayer(fMove) == BOARD_SIZE - 1,
+                "F notation turns the z-axis outer layer");
+    const Move *bMove = findMoveTo(turns, turnCount, "B");
+    TEST_ASSERT(bMove && moveTurnAxis(bMove) == AXIS_Z && moveTurnLayer(bMove) == 0,
+                "B notation turns the z-axis layer 0");
 
     CubeBoard layerBoard = boardFromPosition(
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w");

@@ -18,8 +18,11 @@
  * like a typical raw evaluation function. */
 int evaluatePosition(const CubeBoard *board);
 
-/* Material + piece-square counters only -- quiescence's fast stand-pat (see
- * evaluation.c). */
+/* Material + piece-square counters only -- historically quiescence's stand-pat. No
+ * longer on the search path: quiescence now uses the full evaluatePosition (dropping
+ * the king-safety/mobility terms silently cost the engine the ability to tell a safe
+ * horizon from a lost one), but this cheaper variant is kept and unit-tested as a
+ * material-only reference (see evaluation.c). */
 int evaluatePositionLight(const CubeBoard *board);
 
 /* The two per-piece eval primitives board.c folds into CubeBoard's incrementally

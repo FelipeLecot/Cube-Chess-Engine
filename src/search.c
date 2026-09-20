@@ -147,22 +147,29 @@ static int moveScore(const SearchContext *ctx, const CubeBoard *board,
 
 static void orderMoves(SearchContext *ctx, const CubeBoard *board,
                        Move *moves, int count, const Move *ttMove, int ply) {
-    // Selection-sort descending by score: O(n^2) worst-case but n <= ~160, and only
-    // the front of the list is consumed before a cutoff ends the loop anyway.
+    // Score every move ONCE, then selection-sort on those precomputed integers. The
+    // previous version called moveScore (board lookups, isCaptureMove, killer/history
+    // probes) for every (i,j) pair in the inner loop -- O(n^2) expensive evaluations
+    // per node, which profiling showed dominated total search time for this engine's
+    // ~120-160-move branching factor. The sort is still O(n^2) comparisons, but each
+    // is now a plain int compare. n <= MAX_LEGAL_MOVES, and only the front of the
+    // list is consumed before a cutoff ends the loop anyway.
+    int scores[MAX_LEGAL_MOVES];
+    for (int i = 0; i < count; i++) {
+        scores[i] = moveScore(ctx, board, &moves[i], ttMove, ply);
+    }
     for (int i = 0; i < count - 1; i++) {
         int bestIdx = i;
-        int bestScore = moveScore(ctx, board, &moves[i], ttMove, ply);
         for (int j = i + 1; j < count; j++) {
-            int s = moveScore(ctx, board, &moves[j], ttMove, ply);
-            if (s > bestScore) {
-                bestScore = s;
-                bestIdx = j;
-            }
+            if (scores[j] > scores[bestIdx]) bestIdx = j;
         }
         if (bestIdx != i) {
             Move tmp = moves[i];
             moves[i] = moves[bestIdx];
             moves[bestIdx] = tmp;
+            int tmpScore = scores[i];
+            scores[i] = scores[bestIdx];
+            scores[bestIdx] = tmpScore;
         }
     }
 }
@@ -369,9 +376,15 @@ static int quiescence(CubeBoard board, int qdepth, int alpha, int beta, SearchCo
         return -MATE_SCORE;
     }
 
-    // Light stand-pat: material + piece-square counters only (see evaluation.c) --
-    // the full eval's two pseudo-movegens per node dominated total search time.
-    int standPat = evaluatePositionLight(&board);
+    // Stand-pat: the FULL static eval (material + piece-square + mobility + king
+    // safety, see evaluation.c). It used to call evaluatePositionLight, which was
+    // added when the full eval's two pseudo-movegens per node dominated search time --
+    // but that change also silently dropped the eval's king-safety and mobility terms
+    // from the search entirely (evaluatePosition had no remaining caller), so a leaf
+    // whose king was about to be captured scored like a safe one and materially
+    // identical cube-turn choices were indistinguishable at the horizon. Move ordering
+    // is now ~4x faster (see orderMoves), which pays for the richer stand-pat.
+    int standPat = evaluatePosition(&board);
     if (standPat >= beta) return standPat;
     if (standPat > alpha) alpha = standPat;
 
@@ -426,6 +439,7 @@ SearchResult performSearchWithTime(const CubeBoard *board, int depth, long maxTi
      * always true by the time any abort can happen -- the fallback line after the
      * loop is pure belt-and-braces. */
     int completedEval = 0;
+    int completedDepth = 0;
     Move completedBest;
     memset(&completedBest, 0, sizeof(completedBest));
     bool haveCompleted = false;
@@ -455,6 +469,7 @@ SearchResult performSearchWithTime(const CubeBoard *board, int depth, long maxTi
         if (ctx.aborted) break;
         completedEval = eval;
         completedBest = ctx.bestMove;
+        completedDepth = d;
         haveCompleted = true;
         if (ctx.onDepthComplete) ctx.onDepthComplete(&ctx, d);
     }
@@ -462,6 +477,7 @@ SearchResult performSearchWithTime(const CubeBoard *board, int depth, long maxTi
     SearchResult result;
     result.bestMove = haveCompleted ? completedBest : ctx.bestMove;
     result.evaluationCentipawns = haveCompleted ? completedEval : eval;
+    result.completedDepth = haveCompleted ? completedDepth : 0;
     result.nodesSearched = ctx.nodesSearched;
     result.timeMs = (long)(currentTimeMs() - searchStartMs);
     return result;

@@ -174,6 +174,10 @@ char *engineAnalyze(const char *requestJson) {
     cJSON *json = cJSON_CreateObject();
     cJSON_AddStringToObject(json, "position", board.position);
     cJSON_AddNumberToObject(json, "depth", depth);
+    // The depth the search ACTUALLY finished (see search.h). Equal to `depth` when it
+    // ran to completion; lower when maxTimeMs cut the last iteration short. Puzzle
+    // verification must key on this, never on the echoed requested `depth`.
+    cJSON_AddNumberToObject(json, "completedDepth", result.completedDepth);
     cJSON_AddNumberToObject(json, "evaluationCentipawns", result.evaluationCentipawns);
     cJSON_AddItemToObject(json, "bestMove", moveToJson(&result.bestMove));
     addGameOverField(json, &board);

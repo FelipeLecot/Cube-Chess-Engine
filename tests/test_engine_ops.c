@@ -125,6 +125,12 @@ void runEngineOpsTests(void) {
     cJSON *depthField = cJSON_GetObjectItemCaseSensitive(json, "depth");
     TEST_ASSERT(cJSON_IsNumber(depthField) && depthField->valueint == MAX_SEARCH_DEPTH,
         "a requested depth above MAX_SEARCH_DEPTH is clamped");
+    // `depth` echoes the clamped request; `completedDepth` reports what the 1ms budget
+    // actually let finish (at most the requested depth, at least the first iteration).
+    cJSON *completedField = cJSON_GetObjectItemCaseSensitive(json, "completedDepth");
+    TEST_ASSERT(cJSON_IsNumber(completedField) && completedField->valueint >= 1
+            && completedField->valueint <= MAX_SEARCH_DEPTH,
+        "the response reports the depth the budgeted search actually completed");
     cJSON_Delete(json);
     free(rendered);
 }

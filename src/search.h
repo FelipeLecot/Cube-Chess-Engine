@@ -36,6 +36,13 @@ typedef struct SearchContext {
 typedef struct {
     Move bestMove;
     int evaluationCentipawns;
+    /* The last FULLY-COMPLETED iterative-deepening depth. Equal to the requested
+     * depth when the search ran to completion; lower when a wall-clock budget cut the
+     * final iteration short. Callers that need a trustworthy answer (puzzle
+     * verification) must compare this against the depth they requested -- the
+     * requested depth is echoed separately by engine_ops.c and says nothing about
+     * whether the search actually finished it. */
+    int completedDepth;
     long nodesSearched;
     long timeMs;
 } SearchResult;

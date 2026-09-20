@@ -298,6 +298,18 @@ void runSearchTests(void) {
     SearchResult promoResult = performSearch(&promoWin, 2);
     TEST_ASSERT(testMoveIs(&promoResult.bestMove, "Fg7h8q"),
         "search plays the promotion capture and reports its full suffixed notation");
+
+    // ---- completedDepth: an unbudgeted search finishes every iteration, so the
+    // reported completed depth equals the requested one; a 1ms budget on a wide
+    // root lets only the never-abortable first iteration finish, so completedDepth
+    // must fall below the requested depth. Puzzle verification keys on exactly this
+    // (see apps/api/src/puzzle_verification.rs), so it has to actually move. ----
+    SearchResult fullDepthResult = performSearch(&turnBoard, 4);
+    TEST_ASSERT(fullDepthResult.completedDepth == 4,
+        "an unbudgeted search reports the requested depth as completed");
+    SearchResult budgetedResult = performSearchWithTime(&turnBoard, 6, 1);
+    TEST_ASSERT(budgetedResult.completedDepth >= 1 && budgetedResult.completedDepth < 6,
+        "a time-budgeted search reports the depth it actually completed, below the request");
 }
 
 

@@ -195,8 +195,23 @@ void applyTurn(CubeBoard *board, const char *notation) {
 }
 
 void applyTurnToBoard(CubeBoard *board, Axis axis, int layer, int quarterTurns) {
-    BoardSquare snapshot[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE];
-    memcpy(snapshot, board->squares, sizeof(snapshot));
+    /* A layer rotation is a permutation of the squares whose squareDepth equals
+     * `layer`. Its size is at most the 4 side faces' edge rows (4*BOARD_SIZE) plus,
+     * for an OUTER layer (0 or BOARD_SIZE-1), the whole end-cap face on that side
+     * (BOARD_SQUARES more) -- 96 at size 8, 60 at size 6. Applying the rotation as a
+     * full-board memcpy plus one boardRecomputeDerivedState rescan per call was the
+     * single hottest cost in the search: every generated turn is applied at every
+     * node. Instead, snapshot just the layer's squares/pieces, remove their
+     * derived-state contributions, write the rotated board directly, and re-add the
+     * contributions at their destinations -- ~2*layerSquares hash updates instead of
+     * BOARD_FACE_COUNT*BOARD_SQUARES. The background invariant (incremental == full
+     * recompute) is cross-checked every step of the random walk in
+     * tests/test_derived_state.c. */
+    enum { MAX_LAYER_SQUARES = BOARD_SQUARES + 4 * BOARD_SIZE };
+    Square sources[MAX_LAYER_SQUARES];
+    Square destinations[MAX_LAYER_SQUARES];
+    BoardSquare pieces[MAX_LAYER_SQUARES];
+    int count = 0;
 
     for (int faceIndex = 0; faceIndex < BOARD_FACE_COUNT; faceIndex++) {
         Face face = (Face)faceIndex;
@@ -204,20 +219,30 @@ void applyTurnToBoard(CubeBoard *board, Axis axis, int layer, int quarterTurns) 
             for (int col = 0; col < BOARD_SIZE; col++) {
                 Square square = {face, row, col};
                 if (squareDepth(square, axis) != layer) continue;
-
-                BoardSquare source = snapshot[face][row][col];
-                Square destination = rotateSquare(square, axis, quarterTurns);
-                if (source.occupied && source.type == PIECE_PAWN) {
-                    source.facing = rotateFacing(face, source.facing, axis, quarterTurns, destination.face);
-                }
-                board->squares[destination.face][destination.row][destination.col] = source;
+                sources[count] = square;
+                pieces[count] = board->squares[face][row][col];
+                count++;
             }
         }
     }
-    // Bulk mutation bypasses boardSetSquare's incremental maintenance -- one full
-    // recompute per applied turn. (This replaced the old full position-string
-    // rebuild, which cost far more than this whole-board pass.)
-    boardRecomputeDerivedState(board);
+
+    // Every old contribution leaves before anything new enters, so a piece rotating
+    // into a square another layer piece is vacating can't corrupt the running totals.
+    for (int i = 0; i < count; i++) {
+        if (pieces[i].occupied) boardRemovePieceContribution(board, sources[i], pieces[i]);
+    }
+    for (int i = 0; i < count; i++) {
+        destinations[i] = rotateSquare(sources[i], axis, quarterTurns);
+    }
+
+    for (int i = 0; i < count; i++) {
+        BoardSquare piece = pieces[i];
+        if (piece.occupied && piece.type == PIECE_PAWN) {
+            piece.facing = rotateFacing(sources[i].face, piece.facing, axis, quarterTurns, destinations[i].face);
+        }
+        board->squares[destinations[i].face][destinations[i].row][destinations[i].col] = piece;
+        if (piece.occupied) boardAddPieceContribution(board, destinations[i], piece);
+    }
 }
 
 int enumerateTurns(Move *outMoves, int maxMoves) {

@@ -37,8 +37,11 @@ BoardSquare boardGetSquare(const CubeBoard *board, Square square) {
 }
 
 /* XOR one occupied piece's full contribution (piece key + pawn facing key + eval
- * counters) into or out of the derived state. sign via the two callers below. */
-static void removePieceContribution(CubeBoard *board, Square square, BoardSquare piece) {
+ * counters) into or out of the derived state. sign via the two callers below.
+ * Non-static: cube_turns.c's applyTurnToBoard applies a layer rotation as a bulk
+ * permutation and removes/re-adds each moved piece's contribution directly, instead
+ * of paying for a full-board recompute per turn (see the header comment there). */
+void boardRemovePieceContribution(CubeBoard *board, Square square, BoardSquare piece) {
     board->hash ^= zobristSquareKey(square.face, square.row, square.col, piece.type, piece.color);
     if (piece.type == PIECE_PAWN) {
         board->hash ^= zobristPawnFacingKey(square.face, square.row, square.col, piece.facing);
@@ -51,7 +54,8 @@ static void removePieceContribution(CubeBoard *board, Square square, BoardSquare
     }
 }
 
-static void addPieceContribution(CubeBoard *board, Square square, BoardSquare piece) {
+/* Non-static for the same reason as boardRemovePieceContribution above. */
+void boardAddPieceContribution(CubeBoard *board, Square square, BoardSquare piece) {
     board->hash ^= zobristSquareKey(square.face, square.row, square.col, piece.type, piece.color);
     if (piece.type == PIECE_PAWN) {
         board->hash ^= zobristPawnFacingKey(square.face, square.row, square.col, piece.facing);
@@ -69,8 +73,8 @@ void boardSetSquare(CubeBoard *board, Square square, BoardSquare value) {
     // Overwrites count: a capture lands on an occupied square without clearing it
     // first (see applyMoveToBoard), so whatever is in the slot must leave the
     // derived-state totals before the new occupant enters.
-    if (slot->occupied) removePieceContribution(board, square, *slot);
-    if (value.occupied) addPieceContribution(board, square, value);
+    if (slot->occupied) boardRemovePieceContribution(board, square, *slot);
+    if (value.occupied) boardAddPieceContribution(board, square, value);
     *slot = value;
 }
 

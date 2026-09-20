@@ -83,11 +83,12 @@ int evaluatePosition(const CubeBoard *board) {
     return (board->sideToMove == COLOR_WHITE) ? score : -score;
 }
 
-/* Material + piece-square only -- no mobility movegen, no exposure scans. Used as
- * quiescence's stand-pat eval: qsearch runs orders of magnitude more nodes than the
- * main search, and its two full pseudo-movegens per node dominated the whole search.
- * The tiebreaker terms are exactly that -- tiebreakers between near-equal positions;
- * inside a capture sequence they're noise anyway. */
+/* Material + piece-square only -- no mobility movegen, no exposure scans. Used to be
+ * quiescence's stand-pat, but that silently removed the full eval's king-safety and
+ * mobility terms from the search entirely (evaluatePosition had no remaining caller),
+ * so a horizon whose king was about to be captured scored like a safe one. Retained as
+ * the material-only reference the unit tests pin the counters against; quiescence now
+ * calls the full evaluatePosition. */
 int evaluatePositionLight(const CubeBoard *board) {
     int score = (board->materialScore[COLOR_WHITE] + board->pstScore[COLOR_WHITE])
         - (board->materialScore[COLOR_BLACK] + board->pstScore[COLOR_BLACK]);

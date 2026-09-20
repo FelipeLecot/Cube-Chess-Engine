@@ -116,6 +116,16 @@ BoardSquare boardGetSquare(const CubeBoard *board, Square square);
 void boardSetSquare(CubeBoard *board, Square square, BoardSquare value);
 void boardClearSquare(CubeBoard *board, Square square);
 
+/* Incremental derived-state maintenance, exposed so a bulk permutation can move a
+ * piece between squares without a full-board recompute: remove the piece's
+ * contribution at `square` (hash, material/pst, king bookkeeping) before it leaves,
+ * add it at its destination after. cube_turns.c's applyTurnToBoard uses the pair to
+ * turn a layer rotation into ~2*BOARD_SQUARES hash updates instead of a full
+ * BOARD_FACE_COUNT*BOARD_SQUARES rescan per applied turn -- the search applies every
+ * generated turn at every node, so that rescan dominated total search time. */
+void boardRemovePieceContribution(CubeBoard *board, Square square, BoardSquare piece);
+void boardAddPieceContribution(CubeBoard *board, Square square, BoardSquare piece);
+
 /* Re-derives board->position from board->squares/sideToMove/castling/enPassantTarget.
  * Call after mutating those fields directly (see cube_turns.c's applyTurn) so
  * board.position -- what engine_ops.c echoes back in JSON responses -- stays in sync.

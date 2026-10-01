@@ -7,10 +7,11 @@
 /* Pseudo-legal movement for every sideToMove-colored piece, confined to each piece's
  * current face -- rays/jumps/steps terminate at the face's 0..BOARD_SIZE-1 edge, never continue
  * onto a physically adjacent face. Includes pawn double-step (from its facing-relative
- * home square), en passant capture (via board->enPassantTarget), and castling (via
- * board->castling; rights and empty-path only -- capture-the-king rules mean check
- * never blocks a move, so castling is not filtered for passing through or landing on
- * an attacked square, unlike standard chess). A promoting pawn move is emitted as all
+ * home square), en passant capture (via board->enPassantTarget), and castling (via the
+ * per-piece moved flag: an unmoved king with an unmoved same-color rook on its face
+ * and row, empty path only -- capture-the-king rules mean check never blocks a move, so
+ * castling is not filtered for passing through or landing on an attacked square, unlike
+ * standard chess). A promoting pawn move is emitted as all
  * four promotion variants (see move.h); the promoted type rides in the packed Move.
  * "Pseudo-legal" and "legal" mean the same thing everywhere in this engine now -- see
  * movegen.h's generateLegalMoves. Returns the number of moves written (<= maxMoves). */

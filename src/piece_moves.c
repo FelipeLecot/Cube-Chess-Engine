@@ -222,34 +222,53 @@ static bool squaresEmptyBetween(const CubeBoard *board, Face face, int row, int 
     return true;
 }
 
-/* Castling home squares are provisional (see board.h's castlingKingHomeSquare doc
- * comment); this generation assumes `kingSquare` already sits on its home square,
- * which board->castling's rights guarantee (see move.h's applyMoveToBoard --
- * updateCastlingRights revokes a right the instant the king or rook isn't literally on
- * its home square, from any cause: capture, ordinary move, or a layer turn scattering
- * it elsewhere). Under capture-the-king rules (see movegen.h), check never blocks a
- * move -- including this one -- so castling is withheld only for rights/emptiness, not
- * for being in, passing through, or landing in check. Standard chess forbids all three;
- * this engine deliberately doesn't, for consistency with every other move. */
-static int generateCastlingMoves(const CubeBoard *board, Square kingSquare, PieceColor color, Move *outMoves, int count, int maxMoves) {
-    bool kingside = (color == COLOR_WHITE) ? board->castling.whiteKingside : board->castling.blackKingside;
-    bool queenside = (color == COLOR_WHITE) ? board->castling.whiteQueenside : board->castling.blackQueenside;
+/* Castling is a property of the pieces, not of fixed squares: a king that has never
+ * made a real piece move (board.h's SQUARE_MOVED_BIT) may castle with any same-color
+ * rook that also has never moved, provided the two sit on the same face and row with an
+ * empty path between them. The king hops two squares toward that rook and the rook
+ * lands on the far side of the king (see move.c's applyMoveToBoard). Because the moved
+ * flag travels with the piece through layer turns, a turn carrying the king/rook never
+ * revokes castling -- only an actual king/rook piece move does. Under capture-the-king
+ * rules (see movegen.h), check never blocks a move -- including this one -- so castling
+ * is withheld only for moved pieces / emptiness, not for being in, passing through, or
+ * landing in check. */
+static int generateCastlingMoves(const CubeBoard *board, Square kingSquare, BoardSquare king, Move *outMoves, int count, int maxMoves) {
+#if BOARD_SIZE != 8
+    (void)board; (void)kingSquare; (void)king; (void)outMoves; (void)count; (void)maxMoves;
+    return count;
+#else
+    // The king must never have made a real move, and its color must still hold at
+    // least one castling right. The right is a coarse per-color gate; the concrete
+    // partner is whichever same-color rook on the king's row has also never moved.
+    if (squareMoved(king)) return count;
+    bool anyRight = (king.color == COLOR_WHITE)
+        ? (board->castling.whiteKingside || board->castling.whiteQueenside)
+        : (board->castling.blackKingside || board->castling.blackQueenside);
+    if (!anyRight) return count;
 
-    if (kingside) {
-        Square rookHome = castlingRookHomeSquare(color, true);
-        Square dest = {kingSquare.face, kingSquare.row, kingSquare.col + 2};
-        if (squaresEmptyBetween(board, kingSquare.face, kingSquare.row, kingSquare.col, rookHome.col)) {
-            count = addMove(outMoves, count, maxMoves, kingSquare, dest);
-        }
-    }
-    if (queenside) {
-        Square rookHome = castlingRookHomeSquare(color, false);
-        Square dest = {kingSquare.face, kingSquare.row, kingSquare.col - 2};
-        if (squaresEmptyBetween(board, kingSquare.face, kingSquare.row, kingSquare.col, rookHome.col)) {
-            count = addMove(outMoves, count, maxMoves, kingSquare, dest);
-        }
+    Face face = kingSquare.face;
+    int row = kingSquare.row;
+    for (int col = 0; col < BOARD_SIZE; col++) {
+        if (col == kingSquare.col) continue;
+        Square rookSquare = {face, row, col};
+        BoardSquare rook = boardGetSquare(board, rookSquare);
+        if (!rook.occupied || rook.type != PIECE_ROOK || rook.color != king.color || squareMoved(rook)) continue;
+
+        int delta = col - kingSquare.col;
+        int dir = delta > 0 ? 1 : -1;
+        // The partner must be at least 3 columns away: at 2 its own square would be the
+        // king's destination.
+        if (delta * dir < 3) continue;
+
+        int destCol = kingSquare.col + 2 * dir;
+        if (destCol < 0 || destCol >= BOARD_SIZE) continue;
+        if (boardGetSquare(board, (Square){face, row, destCol}).occupied) continue;
+        if (!squaresEmptyBetween(board, face, row, kingSquare.col, col)) continue;
+
+        count = addMove(outMoves, count, maxMoves, kingSquare, (Square){face, row, destCol});
     }
     return count;
+#endif
 }
 
 const int KNIGHT_OFFSETS[8][2] = { {1,2},{2,1},{2,-1},{1,-2},{-1,-2},{-2,-1},{-2,1},{-1,2} };
@@ -277,7 +296,7 @@ int generatePieceMoves(const CubeBoard *board, PieceColor sideToMove, Move *outM
                         break;
                     case PIECE_KING:
                         count = generateOffsetMoves(board, from, piece, KING_OFFSETS, 8, outMoves, count, maxMoves);
-                        count = generateCastlingMoves(board, from, piece.color, outMoves, count, maxMoves);
+                        count = generateCastlingMoves(board, from, piece, outMoves, count, maxMoves);
                         break;
                     case PIECE_BISHOP:
                         count = generateRayMoves(board, from, piece, BISHOP_DIRS, 4, outMoves, count, maxMoves);

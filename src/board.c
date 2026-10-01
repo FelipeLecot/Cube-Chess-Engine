@@ -46,6 +46,7 @@ void boardRemovePieceContribution(CubeBoard *board, Square square, BoardSquare p
     if (piece.type == PIECE_PAWN) {
         board->hash ^= zobristPawnFacingKey(square.face, square.row, square.col, piece.facing);
     }
+    if (squareMoved(piece)) board->hash ^= zobristMovedKey(square.face, square.row, square.col);
     board->materialScore[piece.color] -= evalPieceValue(piece.type);
     board->pstScore[piece.color] -= evalCenterBonus(square.row, square.col);
     if (piece.type == PIECE_KING && board->hasKing[piece.color]
@@ -60,6 +61,7 @@ void boardAddPieceContribution(CubeBoard *board, Square square, BoardSquare piec
     if (piece.type == PIECE_PAWN) {
         board->hash ^= zobristPawnFacingKey(square.face, square.row, square.col, piece.facing);
     }
+    if (squareMoved(piece)) board->hash ^= zobristMovedKey(square.face, square.row, square.col);
     board->materialScore[piece.color] += evalPieceValue(piece.type);
     board->pstScore[piece.color] += evalCenterBonus(square.row, square.col);
     if (piece.type == PIECE_KING) {
@@ -141,6 +143,7 @@ void boardRecomputeDerivedState(CubeBoard *board) {
                 if (square.type == PIECE_PAWN) {
                     hash ^= zobristPawnFacingKey(face, row, col, square.facing);
                 }
+                if (squareMoved(square)) hash ^= zobristMovedKey(face, row, col);
                 board->materialScore[square.color] += evalPieceValue(square.type);
                 board->pstScore[square.color] += evalCenterBonus(row, col);
                 if (square.type == PIECE_KING) {
@@ -295,6 +298,13 @@ static void encodePosition(const CubeBoard *board, char *out, size_t outSize) {
                 if (square.type == PIECE_PAWN) {
                     appendChar(out, outSize, &pos, facingToChar(square.facing));
                 }
+#if BOARD_SIZE == 8
+                else if ((square.type == PIECE_KING || square.type == PIECE_ROOK) && squareMoved(square)) {
+                    // `*` marks a king/rook that has made a real piece move, so
+                    // castling survives layer turns but not piece moves -- see board.h.
+                    appendChar(out, outSize, &pos, '*');
+                }
+#endif
             }
             if (emptyRun > 0) appendChar(out, outSize, &pos, (char)('0' + emptyRun));
             if (row > 0) appendChar(out, outSize, &pos, '/');
@@ -327,8 +337,8 @@ CubeBoard boardFromPosition(const char *position) {
     CubeBoard board;
     memset(&board, 0, sizeof(board));
     board.sideToMove = COLOR_WHITE;
-    // castling = {0} (no rights) and hasEnPassantTarget = false (no target) already
-    // hold from the memset above -- the "- -" default for omitted trailing tokens.
+    // hasEnPassantTarget = false (no target) already holds from the memset above -- the
+    // "-" default for an omitted trailing token.
     board.moveOwed = true;
     board.turnOwed = true;
 
@@ -357,11 +367,17 @@ CubeBoard boardFromPosition(const char *position) {
                     PieceType type = pieceTypeFromChar((char)toupper((unsigned char)c));
                     cursor++;
                     Facing facing = FACING_POS_ROW;
+                    bool moved = false;
                     if (type == PIECE_PAWN && *cursor != '\0') {
                         facing = facingFromChar(*cursor);
                         cursor++;
+                    } else if ((type == PIECE_KING || type == PIECE_ROOK) && *cursor == '*') {
+                        moved = true;
+                        cursor++;
                     }
-                    boardSetSquare(&board, (Square){face, row, col}, (BoardSquare){true, type, color, facing});
+                    BoardSquare value = {true, type, color, facing};
+                    squareSetMoved(&value, moved);
+                    boardSetSquare(&board, (Square){face, row, col}, value);
                     col++;
                 }
             }
@@ -399,8 +415,8 @@ CubeBoard boardFromPosition(const char *position) {
     }
 
     // The parse above mixes boardSetSquare calls (which maintain derived state) with
-    // direct field writes (castling/ep/sideToMove -- which don't), so finish with one
-    // authoritative full recompute before the canonical string is built.
+    // direct field writes (moved markers/ep/sideToMove -- which don't), so finish with
+    // one authoritative full recompute before the canonical string is built.
     boardRecomputeDerivedState(&board);
     boardRefreshPosition(&board);
     return board;

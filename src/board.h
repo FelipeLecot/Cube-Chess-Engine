@@ -37,8 +37,27 @@ typedef struct {
     uint8_t occupied;
     uint8_t type;   // PieceType
     uint8_t color;  // PieceColor
-    uint8_t facing; // Facing -- meaningful only when type == PIECE_PAWN
+    uint8_t facing; // Facing (low 2 bits) | moved flag (high bit) -- see below
 } BoardSquare;
+
+/* Per-piece "has this king/rook made a real piece move" flag, packed into the top bit
+ * of BoardSquare.facing (facing only ever uses the low two bits). It deliberately
+ * travels with the piece through cube turns -- applyTurnToBoard copies whole
+ * BoardSquare values -- so a layer turn carrying the king or a rook no longer revokes
+ * castling. Only kings and rooks are ever marked; pawns keep facing exactly as before.
+ * Castling eligibility is derived from this flag plus current geometry (see
+ * piece_moves.c) instead of from "is the piece on its home square". */
+#define SQUARE_MOVED_BIT 0x80u
+#define SQUARE_FACING_MASK 0x03u
+
+static inline bool squareMoved(BoardSquare square) {
+    return (square.facing & SQUARE_MOVED_BIT) != 0;
+}
+
+static inline void squareSetMoved(BoardSquare *square, bool moved) {
+    if (moved) square->facing |= SQUARE_MOVED_BIT;
+    else square->facing &= (uint8_t)~SQUARE_MOVED_BIT;
+}
 
 typedef struct {
     bool whiteKingside, whiteQueenside, blackKingside, blackQueenside;
@@ -47,6 +66,11 @@ typedef struct {
 typedef struct {
     BoardSquare squares[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE];
     PieceColor sideToMove;
+    /* Which sides may still castle. Updated ONLY by real king/rook piece moves (see
+     * move.c) -- a layer turn never touches it, which is the whole point of the
+     * per-piece moved flag below: a turn can carry the king or a rook anywhere and the
+     * right survives. Generation additionally requires the concrete king/rook to be
+     * unmoved (marker-free), so a stray right can never castle with a moved rook. */
     CastlingRights castling;
     bool hasEnPassantTarget;
     Square enPassantTarget;    // meaningful only if hasEnPassantTarget
@@ -103,12 +127,13 @@ void boardRecomputeDerivedState(CubeBoard *board);
 char faceToChar(Face face);
 Face faceFromChar(char c);
 
-/* Castling home squares -- PROVISIONAL, hardcoded to apps/web/src/mock/mockGame.ts's
- * placeholder starting layout (the only starting position that exists anywhere in this
- * repo today): white's home face is F row 0, black's is B row BOARD_SIZE-1, king on
- * col 4, rooks on col 0 (queenside) / col 7 (kingside). At BOARD_SIZE=8 those are the
- * literal values; other sizes fall back to size-derived squares (king centered, rooks
- * on the edge columns). Revisit once a real cube-chess starting layout is designed. */
+/* Castling home squares -- PROVISIONAL, kept in sync with apps/web/src/mock/mockGame.ts's
+ * placeholder starting layout: white's home face is F row 0, black's is B row
+ * BOARD_SIZE-1, king on col 3 (d-file), rooks on col 0 (queenside) / col 7 (kingside).
+ * At BOARD_SIZE=8 those are the literal values; other sizes fall back to size-derived
+ * squares (king centered, rooks on the edge columns). Castling no longer consults these
+ * at all -- generation keys off the per-piece moved flag (see SQUARE_MOVED_BIT) -- so
+ * they exist only for tests/tools that still want the nominal home squares. */
 Square castlingKingHomeSquare(PieceColor color);
 Square castlingRookHomeSquare(PieceColor color, bool kingside);
 
@@ -140,9 +165,12 @@ void boardRefreshPosition(CubeBoard *board);
  * BOARD_SIZE for empty-square runs, or a
  * piece letter (P N B R Q K white, p n b r q k black). A pawn letter is immediately
  * followed by one facing marker: ^ = FACING_POS_ROW, v = FACING_NEG_ROW,
- * > = FACING_POS_COL, < = FACING_NEG_COL. sideToMove is 'w' or 'b'.
- * <castling> is a FEN-style subset of "KQkq" in that order (K/Q = white kingside/
- * queenside, k/q = black), or "-" if neither side has any rights left.
+ * > = FACING_POS_COL, < = FACING_NEG_COL. A king or rook letter may be immediately
+ * followed by '*' when that piece has made a real piece move (see SQUARE_MOVED_BIT) --
+ * an unmarked king/rook is still castling-eligible wherever it is. sideToMove is 'w' or
+ * 'b'. <castling> is a FEN-style subset of "KQkq" in that order (K/Q = white kingside/
+ * queenside, k/q = black), or "-" if neither side has any rights left; it is revoked
+ * only by real king/rook piece moves, never by a layer turn.
  * <enPassant> is the skipped-over target square in move.h's 3-char square notation
  * (moveEncodeSquare/moveDecodeSquare, e.g. "Fe3"), or "-" if none. Both trailing
  * tokens are optional; if omitted entirely, they default to "-" "-" (no rights, no

@@ -188,6 +188,9 @@ void runMoveTests(void) {
     TEST_ASSERT(rookCaptureBoard.castling.whiteQueenside,
         "the queenside right is unaffected by a capture on the other side");
 
+    // A layer turn that scatters the king/rooks must NOT revoke castling -- only a real
+    // king/rook piece move does. The moved flag travelling with the piece is what makes
+    // that distinction; rights themselves are untouched by a turn.
     CubeBoard turnScatterBoard = boardFromPosition(
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w KQ -");
     boardSetSquare(&turnScatterBoard, (Square){FACE_F, 0, 3}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
@@ -196,7 +199,20 @@ void runMoveTests(void) {
     Move faceTurn;
     TEST_ASSERT(moveFromNotation("F", &faceTurn), "test setup decodes turn");
     applyMoveToBoard(&turnScatterBoard, &faceTurn);
+    TEST_ASSERT(turnScatterBoard.castling.whiteKingside && turnScatterBoard.castling.whiteQueenside,
+        "a layer turn that scatters the king/rooks leaves castling rights intact");
+    BoardSquare scatteredKing = boardGetSquare(&turnScatterBoard, turnScatterBoard.kingSquare[COLOR_WHITE]);
+    TEST_ASSERT(scatteredKing.type == PIECE_KING && !squareMoved(scatteredKing),
+        "the king is scattered but not marked moved by the turn");
+
+    // ...and only now, when that scattered king actually makes a piece move, do the
+    // rights fall.
+    Square scatteredKingSquare = turnScatterBoard.kingSquare[COLOR_WHITE];
+    Square kingStep = {scatteredKingSquare.face, scatteredKingSquare.row + 1, scatteredKingSquare.col};
+    Move kingMove;
+    moveMakePiece(&kingMove, scatteredKingSquare, kingStep, MOVE_NO_PROMOTION);
+    applyMoveToBoard(&turnScatterBoard, &kingMove);
     TEST_ASSERT(!turnScatterBoard.castling.whiteKingside && !turnScatterBoard.castling.whiteQueenside,
-        "a layer turn that rotates the king/rooks off their home squares revokes rights too, not just piece moves");
+        "a real king piece move after the turn revokes both of that color's rights");
 }
 

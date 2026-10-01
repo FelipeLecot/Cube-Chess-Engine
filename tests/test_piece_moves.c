@@ -144,4 +144,30 @@ void runPieceMovesTests(void) {
     TEST_ASSERT(hasMoveTo(moves, count, "Fe1g1"),
         "kingside castling is legal even though the king's transit square is attacked (capture-the-king rules)");
     TEST_ASSERT(hasMoveTo(moves, count, "Fe1c1"), "queenside castling is unaffected either way");
+
+    // Castling now keys off the per-piece moved flag and current geometry, not the home
+    // squares: the same shape castles from a scattered row, but never with a moved rook.
+    CubeBoard scattered = emptyBoardWhiteToMove();
+    boardSetSquare(&scattered, (Square){FACE_F, 2, 4}, (BoardSquare){true, PIECE_KING, COLOR_WHITE, FACING_POS_ROW});
+    boardSetSquare(&scattered, (Square){FACE_F, 2, 7}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, FACING_POS_ROW});
+    scattered.castling.whiteKingside = true;
+    count = generatePieceMoves(&scattered, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(hasMoveTo(moves, count, "Fe3g3"),
+        "an unmoved king and rook castle from a scattered row, not just the home squares");
+
+    CubeBoard movedRook = scattered;
+    BoardSquare markedRook = boardGetSquare(&movedRook, (Square){FACE_F, 2, 7});
+    squareSetMoved(&markedRook, true);
+    boardSetSquare(&movedRook, (Square){FACE_F, 2, 7}, markedRook);
+    count = generatePieceMoves(&movedRook, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(!hasMoveTo(moves, count, "Fe3g3"),
+        "a rook that has actually moved can never be a castling partner");
+
+    CubeBoard movedKing = scattered;
+    BoardSquare markedKing = boardGetSquare(&movedKing, (Square){FACE_F, 2, 4});
+    squareSetMoved(&markedKing, true);
+    boardSetSquare(&movedKing, (Square){FACE_F, 2, 4}, markedKing);
+    count = generatePieceMoves(&movedKing, COLOR_WHITE, moves, 64);
+    TEST_ASSERT(!hasMoveTo(moves, count, "Fe3g3"),
+        "a king that has actually moved can never castle");
 }

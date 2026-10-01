@@ -13,6 +13,8 @@
  *     identical piece placement but different pawn facing are different positions
  *     here (facing determines push/capture direction), which a flat-board engine
  *     never has to represent at all.
+ *   - a moved flag (see board.h's SQUARE_MOVED_BIT) on kings/rooks, since a moved
+ *     king/rook changes which castling moves are legal.
  *   - castling rights, en-passant target square, and side to move, same as any FEN
  *     positional hash.
  *   - moveOwed/turnOwed (see board.h): which half of a turn is still owed changes
@@ -25,9 +27,10 @@
  * load-bearing).
  *
  * The hash is maintained INCREMENTALLY on CubeBoard (board->hash -- see board.h):
- * boardSetSquare/boardClearSquare XOR piece keys in and out as squares change, and the
- * non-square state (castling/ep/side-to-move/owed) is updated through the small
- * board.c setter helpers that XOR the corresponding diff. zobristHash() therefore just
+ * boardSetSquare/boardClearSquare (and applyTurn's bulk add/remove helpers) XOR
+ * piece/facing/moved keys in and out as squares change, and the non-square state
+ * (castling/ep/side-to-move/owed) is updated through the small board.c setter helpers
+ * that XOR the corresponding diff. zobristHash() therefore just
  * returns the cached key; the full-rebuild path survives as
  * zobristRecomputeBoardHash() for boardFromPosition, applyTurn's bulk mutation, and
  * tests that cross-check incremental vs from-scratch. */
@@ -42,6 +45,10 @@ void zobristRecomputeBoardHash(CubeBoard *board);
 /* Key primitives for board.c's incremental updates. */
 uint64_t zobristSquareKey(Face face, int row, int col, PieceType type, PieceColor color);
 uint64_t zobristPawnFacingKey(Face face, int row, int col, Facing facing);
+/* XORed in for any square whose piece carries the moved flag (see board.h's
+ * SQUARE_MOVED_BIT). Castling legality depends on it, so positions identical except
+ * for a king/rook's moved bit must hash apart. */
+uint64_t zobristMovedKey(Face face, int row, int col);
 uint64_t zobristCastlingKey(int castlingIndex);
 uint64_t zobristEnPassantKey(Face face, int row, int col);
 uint64_t zobristSideToMoveKey(void);

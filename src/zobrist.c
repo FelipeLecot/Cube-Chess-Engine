@@ -6,6 +6,7 @@
 
 static uint64_t PIECE_KEYS[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE][6][2];
 static uint64_t PAWN_FACING_KEYS[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE][4];
+static uint64_t MOVED_KEYS[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE];
 static uint64_t CASTLING_KEYS[16];
 static uint64_t EN_PASSANT_KEYS[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE];
 static uint64_t SIDE_TO_MOVE_KEY;
@@ -39,6 +40,7 @@ void initZobrist(void) {
                 for (int facing = 0; facing < 4; facing++) {
                     PAWN_FACING_KEYS[face][row][col][facing] = randomKey();
                 }
+                MOVED_KEYS[face][row][col] = randomKey();
                 EN_PASSANT_KEYS[face][row][col] = randomKey();
             }
         }
@@ -47,6 +49,18 @@ void initZobrist(void) {
     SIDE_TO_MOVE_KEY = randomKey();
     MOVE_OWED_KEY = randomKey();
     TURN_OWED_KEY = randomKey();
+}
+
+uint64_t zobristSquareKey(Face face, int row, int col, PieceType type, PieceColor color) {
+    return PIECE_KEYS[face][row][col][type][color];
+}
+
+uint64_t zobristPawnFacingKey(Face face, int row, int col, Facing facing) {
+    return PAWN_FACING_KEYS[face][row][col][facing];
+}
+
+uint64_t zobristMovedKey(Face face, int row, int col) {
+    return MOVED_KEYS[face][row][col];
 }
 
 static int castlingIndex(CastlingRights rights) {
@@ -60,14 +74,6 @@ static int castlingIndex(CastlingRights rights) {
 
 int zobristCastlingIndex(const CastlingRights *rights) {
     return castlingIndex(*rights);
-}
-
-uint64_t zobristSquareKey(Face face, int row, int col, PieceType type, PieceColor color) {
-    return PIECE_KEYS[face][row][col][type][color];
-}
-
-uint64_t zobristPawnFacingKey(Face face, int row, int col, Facing facing) {
-    return PAWN_FACING_KEYS[face][row][col][facing];
 }
 
 uint64_t zobristCastlingKey(int index) {

@@ -128,11 +128,6 @@ bool moveDecodeSquare(const char *token, Square *outSquare) {
 
 /* ---- Board application (packed data end-to-end; no decoding) ---- */
 
-static bool squareHasPiece(const CubeBoard *board, Square square, PieceType type, PieceColor color) {
-    BoardSquare occupant = boardGetSquare(board, square);
-    return occupant.occupied && occupant.type == type && occupant.color == color;
-}
-
 /* A pawn's far edge relative to its own facing promotes. */
 static bool pawnReachedFarEdge(Facing facing, Square to) {
     switch (facing) {
@@ -144,24 +139,47 @@ static bool pawnReachedFarEdge(Facing facing, Square to) {
     return false;
 }
 
-/* Recomputed fresh after every move (piece or turn): a right survives iff it already
- * held AND the relevant king/rook is still literally on its home square right now.
- * This one rule covers ordinary king/rook moves, either being captured, and a layer
- * turn scattering either piece to another face, without special-casing turns --
- * "still on the home square" doesn't care how the piece got moved or stayed put. */
-static void updateCastlingRights(CubeBoard *board) {
-    CastlingRights rights = board->castling;
-    bool whiteKingHome = squareHasPiece(board, castlingKingHomeSquare(COLOR_WHITE), PIECE_KING, COLOR_WHITE);
-    bool blackKingHome = squareHasPiece(board, castlingKingHomeSquare(COLOR_BLACK), PIECE_KING, COLOR_BLACK);
+/* Clears the right(s) a square's king/rook side implies. `aligned` says the square and
+ * that color's king share a face and row, so left/right of the king is meaningful;
+ * otherwise (or directly under the king) both rights are dropped conservatively. */
+static void clearCastlingSide(CastlingRights *rights, PieceColor color, Square square, Square kingSquare, bool aligned) {
+    bool kingside = aligned && square.col > kingSquare.col;
+    bool queenside = aligned && square.col < kingSquare.col;
+    bool both = !kingside && !queenside;
+    if (color == COLOR_WHITE) {
+        if (kingside || both) rights->whiteKingside = false;
+        if (queenside || both) rights->whiteQueenside = false;
+    } else {
+        if (kingside || both) rights->blackKingside = false;
+        if (queenside || both) rights->blackQueenside = false;
+    }
+}
 
-    rights.whiteKingside = rights.whiteKingside && whiteKingHome
-        && squareHasPiece(board, castlingRookHomeSquare(COLOR_WHITE, true), PIECE_ROOK, COLOR_WHITE);
-    rights.whiteQueenside = rights.whiteQueenside && whiteKingHome
-        && squareHasPiece(board, castlingRookHomeSquare(COLOR_WHITE, false), PIECE_ROOK, COLOR_WHITE);
-    rights.blackKingside = rights.blackKingside && blackKingHome
-        && squareHasPiece(board, castlingRookHomeSquare(COLOR_BLACK, true), PIECE_ROOK, COLOR_BLACK);
-    rights.blackQueenside = rights.blackQueenside && blackKingHome
-        && squareHasPiece(board, castlingRookHomeSquare(COLOR_BLACK, false), PIECE_ROOK, COLOR_BLACK);
+/* Castling rights are revoked ONLY by real king/rook piece moves -- a layer turn never
+ * touches them, which is the whole point of the per-piece SQUARE_MOVED_BIT. A king move
+ * clears both of its color's rights; a rook move (or a rook being captured) clears the
+ * right for the side it sat on relative to its king. Generation additionally refuses to
+ * castle with any king/rook carrying the moved flag, so a stale right can never pair
+ * with a piece that has actually moved. */
+static void updateCastlingRightsAfterPieceMove(CubeBoard *board, Square from, Square to, PieceType movedType, PieceColor movedColor, BoardSquare captured) {
+    CastlingRights rights = board->castling;
+    if (movedType == PIECE_KING) {
+        if (movedColor == COLOR_WHITE) { rights.whiteKingside = false; rights.whiteQueenside = false; }
+        else { rights.blackKingside = false; rights.blackQueenside = false; }
+    } else if (movedType == PIECE_ROOK) {
+        Square king = board->kingSquare[movedColor];
+        bool aligned = board->hasKing[movedColor] && king.face == from.face && king.row == from.row;
+        clearCastlingSide(&rights, movedColor, from, king, aligned);
+    }
+    if (captured.occupied && captured.type == PIECE_ROOK) {
+        Square king = board->kingSquare[captured.color];
+        bool aligned = board->hasKing[captured.color] && king.face == to.face && king.row == to.row;
+        clearCastlingSide(&rights, captured.color, to, king, aligned);
+    }
+    if (captured.occupied && captured.type == PIECE_KING) {
+        if (captured.color == COLOR_WHITE) { rights.whiteKingside = false; rights.whiteQueenside = false; }
+        else { rights.blackKingside = false; rights.blackQueenside = false; }
+    }
     boardSetCastlingRights(board, rights);
 }
 
@@ -170,6 +188,8 @@ void applyMoveToBoard(CubeBoard *board, const Move *move) {
         Square from = moveFromSquare(move);
         Square to = moveToSquare(move);
         BoardSquare piece = boardGetSquare(board, from);
+        PieceType movedType = piece.type; // before any promotion rewrite
+        BoardSquare captured = boardGetSquare(board, to); // en-passant victims sit elsewhere
         bool isPawn = piece.occupied && piece.type == PIECE_PAWN;
 
         // En passant: a pawn moving diagonally onto an EMPTY square only ever
@@ -197,16 +217,32 @@ void applyMoveToBoard(CubeBoard *board, const Move *move) {
 
         boardClearSquare(board, from);
         if (isPawn && pawnReachedFarEdge(piece.facing, to)) piece.type = promo;
+        // A king or rook that makes a real piece move is marked for life (see the
+        // comment above); the flag rides along through any later turn.
+        if (piece.type == PIECE_KING || piece.type == PIECE_ROOK) squareSetMoved(&piece, true);
         boardSetSquare(board, to, piece);
 
         if (isCastling) {
-            bool kingside = to.col > from.col;
-            Square rookFrom = castlingRookHomeSquare(piece.color, kingside);
-            Square rookTo = {from.face, from.row, kingside ? from.col + 1 : from.col - 1};
-            BoardSquare rook = boardGetSquare(board, rookFrom);
-            boardClearSquare(board, rookFrom);
-            boardSetSquare(board, rookTo, rook);
+            // The partner rook is wherever generation found it -- not necessarily its
+            // home square, since a turn may have carried it (see generateCastlingMoves).
+            // It is the nearest same-color rook on the king's row in the direction of
+            // travel; generation guaranteed the path to it was empty, so it is the
+            // first rook the scan meets past the king's origin.
+            int dir = to.col > from.col ? 1 : -1;
+            int rookToCol = from.col + dir;
+            for (int col = from.col + dir; col >= 0 && col < BOARD_SIZE; col += dir) {
+                Square candidate = {from.face, from.row, col};
+                BoardSquare rook = boardGetSquare(board, candidate);
+                if (rook.occupied && rook.type == PIECE_ROOK && rook.color == piece.color) {
+                    boardClearSquare(board, candidate);
+                    squareSetMoved(&rook, true);
+                    boardSetSquare(board, (Square){from.face, from.row, rookToCol}, rook);
+                    break;
+                }
+            }
         }
+
+        updateCastlingRightsAfterPieceMove(board, from, to, movedType, piece.color, captured);
 
         // Double-step: a pawn push (not a capture -- exactly one axis changes) of
         // distance 2 sets the en-passant target to the skipped-over square; any other
@@ -223,8 +259,6 @@ void applyMoveToBoard(CubeBoard *board, const Move *move) {
         boardSetEnPassantTarget(board, false, board->enPassantTarget); // turns always clear a pending target
         boardSetOwedState(board, board->moveOwed, false);
     }
-
-    updateCastlingRights(board);
 
     if (!board->moveOwed && !board->turnOwed) {
         boardSetSideToMove(board, board->sideToMove == COLOR_WHITE ? COLOR_BLACK : COLOR_WHITE);

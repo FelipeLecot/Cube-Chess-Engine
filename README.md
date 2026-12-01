@@ -27,6 +27,10 @@ make test                  # compile and run the test runner
 make run                   # build and start the HTTP service
 ```
 
+The test fixtures use 8x8 positions, so `make test` covers the default board. The
+6x6x6 variant is compile-checked by CI and built in a fresh container by the
+platform. Run `make clean` when switching `BOARD_SIZE` in one working tree.
+
 The code is portable C11 and builds with GCC and Clang. It has no external
 dependencies; `vendor/cjson` is the MIT-licensed JSON library.
 

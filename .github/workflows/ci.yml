@@ -14,15 +14,16 @@ permissions:
 jobs:
   engine:
     runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        board_size: [8, 6]
     steps:
       - uses: actions/checkout@v4
-      - name: Test (BOARD_SIZE=${{ matrix.board_size }})
-        run: make test BOARD_SIZE=${{ matrix.board_size }}
-      - name: Build (BOARD_SIZE=${{ matrix.board_size }})
-        run: make build BOARD_SIZE=${{ matrix.board_size }}
+      - name: Test (BOARD_SIZE=8)
+        run: make test
+      - name: Build (BOARD_SIZE=8)
+        run: make build
+      # The test fixtures use 8x8 positions, so the 6x6x6 variant is
+      # compile-checked here; the platform builds it in a fresh container.
+      - name: Build (BOARD_SIZE=6)
+        run: make clean && make build BOARD_SIZE=6
 
   image:
     runs-on: ubuntu-24.04

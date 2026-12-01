@@ -72,3 +72,9 @@ Released versions are annotated git tags named
 
 A tag is the package boundary: the platform pins the tag through its submodule,
 then its CI builds the Docker image and WASM bundle from exactly that commit.
+
+## License
+
+GNU General Public License v3.0, version 3 only (`GPL-3.0-only`). See
+[`LICENSE`](LICENSE) for the full text and [`NOTICE`](NOTICE) for the copyright
+notice. The bundled `vendor/cjson` library remains MIT.

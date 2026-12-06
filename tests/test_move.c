@@ -144,6 +144,49 @@ void runMoveTests(void) {
         "the capturing pawn lands on the en-passant target square");
     TEST_ASSERT(!captureBoard.hasEnPassantTarget, "the en-passant target is cleared after the capturing reply");
 
+    // A pawn facing -row also sets a target when it double-steps (row 6 -> row 4).
+    CubeBoard negRowBoard = boardFromPosition(
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 b");
+    boardSetSquare(&negRowBoard, (Square){FACE_F, 6, 3}, (BoardSquare){true, PIECE_PAWN, COLOR_BLACK, FACING_NEG_ROW});
+    Move negRowDoubleStep;
+    TEST_ASSERT(moveFromNotation("Fd7d5", &negRowDoubleStep), "test setup decodes");
+    applyMoveToBoard(&negRowBoard, &negRowDoubleStep);
+    TEST_ASSERT(negRowBoard.hasEnPassantTarget, "a -row double-step sets an en-passant target");
+    TEST_ASSERT(negRowBoard.enPassantTarget.face == FACE_F && negRowBoard.enPassantTarget.row == 5
+        && negRowBoard.enPassantTarget.col == 3, "the -row en-passant target is the skipped-over square");
+
+    // Pawns that move along columns: black (facing -col) double-steps from col 6 to
+    // col 4 on row 4, so the target is (4, 5). White (facing +col) on (3, 4) captures
+    // diagonally onto it. The victim is on (4, 4), and the white rook on (3, 5) -- the
+    // square the old row-only rule cleared -- must stay.
+    CubeBoard colBoard = boardFromPosition(
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w");
+    boardSetSquare(&colBoard, (Square){FACE_F, 3, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_COL});
+    boardSetSquare(&colBoard, (Square){FACE_F, 4, 4}, (BoardSquare){true, PIECE_PAWN, COLOR_BLACK, FACING_NEG_COL});
+    boardSetSquare(&colBoard, (Square){FACE_F, 3, 5}, (BoardSquare){true, PIECE_ROOK, COLOR_WHITE, 0});
+    boardSetEnPassantTarget(&colBoard, true, (Square){FACE_F, 4, 5});
+    Move colCapture;
+    TEST_ASSERT(moveFromNotation("Fe4f5", &colCapture), "test setup decodes");
+    applyMoveToBoard(&colBoard, &colCapture);
+    TEST_ASSERT(!boardGetSquare(&colBoard, (Square){FACE_F, 4, 4}).occupied,
+        "a column-facing en-passant capture removes the pawn that double-stepped");
+    BoardSquare colRook = boardGetSquare(&colBoard, (Square){FACE_F, 3, 5});
+    TEST_ASSERT(colRook.occupied && colRook.type == PIECE_ROOK && colRook.color == COLOR_WHITE,
+        "a column-facing en-passant capture leaves the square beside the mover alone");
+    BoardSquare colMover = boardGetSquare(&colBoard, (Square){FACE_F, 4, 5});
+    TEST_ASSERT(colMover.occupied && colMover.type == PIECE_PAWN && colMover.color == COLOR_WHITE,
+        "the column-facing capturer lands on the en-passant target square");
+
+    // A column-facing push changes the column but is not a capture: nothing else moves.
+    CubeBoard colPushBoard = boardFromPosition(
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w");
+    boardSetSquare(&colPushBoard, (Square){FACE_F, 3, 1}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_POS_COL});
+    Move colPush;
+    TEST_ASSERT(moveFromNotation("Fb4d4", &colPush), "test setup decodes");
+    applyMoveToBoard(&colPushBoard, &colPush);
+    TEST_ASSERT(colPushBoard.hasEnPassantTarget && colPushBoard.enPassantTarget.row == 3
+        && colPushBoard.enPassantTarget.col == 2, "a column-facing double-step sets the skipped square as target");
+
     // Castling relocates the rook too, and any king/rook move (or layer turn scattering
     // either) revokes the corresponding rights.
     CubeBoard castleBoard = boardFromPosition(

@@ -139,6 +139,53 @@ static bool pawnReachedFarEdge(Facing facing, Square to) {
     return false;
 }
 
+static bool sameSquare(Square a, Square b) {
+    return a.face == b.face && a.row == b.row && a.col == b.col;
+}
+
+static void facingStep(Facing facing, int *rowDelta, int *colDelta) {
+    *rowDelta = 0;
+    *colDelta = 0;
+    switch (facing) {
+        case FACING_POS_ROW: *rowDelta = 1; break;
+        case FACING_NEG_ROW: *rowDelta = -1; break;
+        case FACING_POS_COL: *colDelta = 1; break;
+        case FACING_NEG_COL: *colDelta = -1; break;
+    }
+}
+
+/* The pawn an en-passant capture onto `target` removes: the enemy pawn that just
+ * double-stepped through `target`. It stands one step past the target in its own
+ * facing direction, and the square one step before the target (its origin) is
+ * empty. On a cube the victim's facing need not match the capturer's axis, so all
+ * four neighbours are candidates; the capturer's own axis is tried first, which is
+ * the only geometry flat chess has. */
+static bool findEnPassantVictim(const CubeBoard *board, Square target, BoardSquare mover, Square *outVictim) {
+    int moverRow, moverCol;
+    facingStep((Facing)(mover.facing & SQUARE_FACING_MASK), &moverRow, &moverCol);
+    const int steps[4][2] = {
+        { -moverRow, -moverCol }, { moverRow, moverCol },
+        { moverCol, moverRow }, { -moverCol, -moverRow },
+    };
+    for (int i = 0; i < 4; i++) {
+        int dr = steps[i][0], dc = steps[i][1];
+        int victimRow = target.row + dr, victimCol = target.col + dc;
+        int originRow = target.row - dr, originCol = target.col - dc;
+        if (victimRow < 0 || victimRow >= BOARD_SIZE || victimCol < 0 || victimCol >= BOARD_SIZE) continue;
+        if (originRow < 0 || originRow >= BOARD_SIZE || originCol < 0 || originCol >= BOARD_SIZE) continue;
+        Square victim = {target.face, victimRow, victimCol};
+        BoardSquare candidate = boardGetSquare(board, victim);
+        if (!candidate.occupied || candidate.type != PIECE_PAWN || candidate.color == mover.color) continue;
+        int facingRow, facingCol;
+        facingStep((Facing)(candidate.facing & SQUARE_FACING_MASK), &facingRow, &facingCol);
+        if (facingRow != dr || facingCol != dc) continue;
+        if (boardGetSquare(board, (Square){target.face, originRow, originCol}).occupied) continue;
+        *outVictim = victim;
+        return true;
+    }
+    return false;
+}
+
 /* Clears the right(s) a square's king/rook side implies. `aligned` says the square and
  * that color's king share a face and row, so left/right of the king is meaningful;
  * otherwise (or directly under the king) both rights are dropped conservatively. */
@@ -192,13 +239,17 @@ void applyMoveToBoard(CubeBoard *board, const Move *move) {
         BoardSquare captured = boardGetSquare(board, to); // en-passant victims sit elsewhere
         bool isPawn = piece.occupied && piece.type == PIECE_PAWN;
 
-        // En passant: a pawn moving diagonally onto an EMPTY square only ever
-        // happens via en passant (an ordinary diagonal pseudo-legal move requires
-        // the target to be enemy-occupied) -- the captured pawn sits beside the
-        // mover's origin, not on the destination square.
-        bool isEnPassantCapture = isPawn && from.col != to.col && !boardGetSquare(board, to).occupied;
+        // En passant: a pawn moving diagonally (both row and column change) onto the
+        // EMPTY en-passant target. A pawn that faces along columns changes its column
+        // on a plain push, so a column change alone is not a capture. The captured
+        // pawn is the one that just double-stepped through the target, not a pawn on
+        // the destination square (see findEnPassantVictim).
+        bool isEnPassantCapture = isPawn && from.row != to.row && from.col != to.col
+            && !boardGetSquare(board, to).occupied
+            && board->hasEnPassantTarget && sameSquare(board->enPassantTarget, to);
         if (isEnPassantCapture) {
-            boardClearSquare(board, (Square){from.face, from.row, to.col});
+            Square victim;
+            if (findEnPassantVictim(board, to, piece, &victim)) boardClearSquare(board, victim);
         }
 
         // Castling: the king's characteristic 2-square move (piece_moves.c only
@@ -249,7 +300,7 @@ void applyMoveToBoard(CubeBoard *board, const Move *move) {
         // action clears it (boardSetEnPassantTarget handles both directions).
         bool isDoubleStep = isPawn
             && ((from.row == to.row && (to.col - from.col == 2 || from.col - to.col == 2))
-                || (from.col == to.col && (to.row - from.row == 2 || to.row - from.row == 2)));
+                || (from.col == to.col && (to.row - from.row == 2 || from.row - to.row == 2)));
         Square midSquare = {from.face, (from.row + to.row) / 2, (from.col + to.col) / 2};
         boardSetEnPassantTarget(board, isDoubleStep, midSquare);
 

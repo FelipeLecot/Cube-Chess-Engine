@@ -186,6 +186,29 @@ void runMoveTests(void) {
     applyMoveToBoard(&colPushBoard, &colPush);
     TEST_ASSERT(colPushBoard.hasEnPassantTarget && colPushBoard.enPassantTarget.row == 3
         && colPushBoard.enPassantTarget.col == 2, "a column-facing double-step sets the skipped square as target");
+    TEST_ASSERT(colPushBoard.hasEnPassantFacing && colPushBoard.enPassantFacing == FACING_POS_COL,
+        "a double-step records the facing of the pawn that moved");
+    boardRefreshPosition(&colPushBoard);
+    size_t colPushLen = strlen(colPushBoard.position);
+    TEST_ASSERT(colPushLen > 4 && strcmp(colPushBoard.position + colPushLen - 4, "Fc4>") == 0,
+        "the position string carries the en-passant facing marker");
+
+    // Two black pawns could each have double-stepped through Fc3: one on (3, 2) facing
+    // +row, one on (2, 3) facing +col, both with empty origins. The marker says the
+    // +col pawn moved, so White's capture Fb4c3 removes (2, 3) and keeps (3, 2).
+    const char *ambiguousBlocks =
+        "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/2p^5/3p>4/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w - ";
+    char ambiguousWithMarker[1024];
+    snprintf(ambiguousWithMarker, sizeof(ambiguousWithMarker), "%sFc3>", ambiguousBlocks);
+    CubeBoard ambiguous = boardFromPosition(ambiguousWithMarker);
+    boardSetSquare(&ambiguous, (Square){FACE_F, 3, 1}, (BoardSquare){true, PIECE_PAWN, COLOR_WHITE, FACING_NEG_ROW});
+    Move ambiguousCapture;
+    TEST_ASSERT(moveFromNotation("Fb4c3", &ambiguousCapture), "test setup decodes");
+    applyMoveToBoard(&ambiguous, &ambiguousCapture);
+    TEST_ASSERT(!boardGetSquare(&ambiguous, (Square){FACE_F, 2, 3}).occupied,
+        "the en-passant facing marker picks the pawn that double-stepped");
+    TEST_ASSERT(boardGetSquare(&ambiguous, (Square){FACE_F, 3, 2}).occupied,
+        "the other candidate pawn stays on the board");
 
     // Castling relocates the rook too, and any king/rook move (or layer turn scattering
     // either) revokes the corresponding rights.

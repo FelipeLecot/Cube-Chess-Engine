@@ -51,6 +51,9 @@ uint64_t zobristPawnFacingKey(Face face, int row, int col, Facing facing);
 uint64_t zobristMovedKey(Face face, int row, int col);
 uint64_t zobristCastlingKey(int castlingIndex);
 uint64_t zobristEnPassantKey(Face face, int row, int col);
+/* XORed in next to the en-passant key when the double-stepping pawn's facing is
+ * known: it decides which pawn an en-passant capture removes. */
+uint64_t zobristEnPassantFacingKey(Facing facing);
 uint64_t zobristSideToMoveKey(void);
 uint64_t zobristMoveOwedKey(void);
 uint64_t zobristTurnOwedKey(void);

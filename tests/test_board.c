@@ -86,6 +86,15 @@ void runBoardTests(void) {
     TEST_ASSERT_EQ_STR(withEp.position,
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w - Fe3",
         "en-passant target round-trips");
+    TEST_ASSERT(!withEp.hasEnPassantFacing, "an en-passant square without a marker has no known facing");
+
+    // The optional facing marker after the en-passant square round-trips.
+    CubeBoard withEpFacing = boardFromPosition("8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w - Fe3v");
+    TEST_ASSERT(withEpFacing.hasEnPassantTarget && withEpFacing.hasEnPassantFacing
+        && withEpFacing.enPassantFacing == FACING_NEG_ROW, "an en-passant facing marker parses");
+    TEST_ASSERT_EQ_STR(withEpFacing.position, "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w - Fe3v", "an en-passant facing marker round-trips");
+    CubeBoard badMarker = boardFromPosition("8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w - Fe3x");
+    TEST_ASSERT(!badMarker.hasEnPassantTarget, "an unknown en-passant marker is rejected with the token");
 
     // Missing trailing tokens (position strings written before this phase existed)
     // still parse without breaking -- default to "- -", not "KQkq -".

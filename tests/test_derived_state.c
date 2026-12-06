@@ -13,6 +13,12 @@
 void runDerivedStateTests(void) {
     initZobrist();
 
+    // The en-passant facing marker decides which pawn a capture removes, so positions
+    // that differ only in it must hash apart.
+    CubeBoard epNoFacing = boardFromPosition("8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w - Fe3");
+    CubeBoard epFacing = boardFromPosition("8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8 w - Fe3v");
+    TEST_ASSERT(epFacing.hash != epNoFacing.hash, "the en-passant facing is part of the hash");
+
     // The mock starting layout: white on F, black on B.
     CubeBoard board = boardFromPosition(
         "8/8/8/8/8/8/8/8:8/8/8/8/8/8/8/8:8/8/8/8/8/8/P^P^P^P^P^P^P^P/RNBKQBNR:"

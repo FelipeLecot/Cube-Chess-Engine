@@ -156,11 +156,27 @@ static void facingStep(Facing facing, int *rowDelta, int *colDelta) {
 
 /* The pawn an en-passant capture onto `target` removes: the enemy pawn that just
  * double-stepped through `target`. It stands one step past the target in its own
- * facing direction, and the square one step before the target (its origin) is
- * empty. On a cube the victim's facing need not match the capturer's axis, so all
- * four neighbours are candidates; the capturer's own axis is tried first, which is
- * the only geometry flat chess has. */
+ * facing direction. When the position records that facing (board->enPassantFacing,
+ * the marker after the en-passant square), the victim is exactly that square.
+ *
+ * Position strings written without the marker fall back to a search: an enemy pawn
+ * next to the target whose facing points away from it, with an empty origin one step
+ * before the target. On a cube the victim's facing need not match the capturer's
+ * axis, so all four neighbours are candidates; the capturer's own axis is tried
+ * first, which is the only geometry flat chess has. */
 static bool findEnPassantVictim(const CubeBoard *board, Square target, BoardSquare mover, Square *outVictim) {
+    if (board->hasEnPassantFacing) {
+        int dr, dc;
+        facingStep(board->enPassantFacing, &dr, &dc);
+        int row = target.row + dr, col = target.col + dc;
+        if (row < 0 || row >= BOARD_SIZE || col < 0 || col >= BOARD_SIZE) return false;
+        Square victim = {target.face, row, col};
+        BoardSquare candidate = boardGetSquare(board, victim);
+        if (!candidate.occupied || candidate.type != PIECE_PAWN || candidate.color == mover.color) return false;
+        *outVictim = victim;
+        return true;
+    }
+
     int moverRow, moverCol;
     facingStep((Facing)(mover.facing & SQUARE_FACING_MASK), &moverRow, &moverCol);
     const int steps[4][2] = {
@@ -303,6 +319,9 @@ void applyMoveToBoard(CubeBoard *board, const Move *move) {
                 || (from.col == to.col && (to.row - from.row == 2 || from.row - to.row == 2)));
         Square midSquare = {from.face, (from.row + to.row) / 2, (from.col + to.col) / 2};
         boardSetEnPassantTarget(board, isDoubleStep, midSquare);
+        if (isDoubleStep) {
+            boardSetEnPassantFacing(board, true, (Facing)(piece.facing & SQUARE_FACING_MASK));
+        }
 
         boardSetOwedState(board, false, board->turnOwed);
     } else {

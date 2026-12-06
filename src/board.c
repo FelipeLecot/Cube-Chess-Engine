@@ -94,7 +94,17 @@ void boardSetCastlingRights(CubeBoard *board, CastlingRights rights) {
     board->castling = rights;
 }
 
+void boardSetEnPassantFacing(CubeBoard *board, bool hasFacing, Facing facing) {
+    if (board->hasEnPassantFacing) board->hash ^= zobristEnPassantFacingKey(board->enPassantFacing);
+    board->hasEnPassantFacing = hasFacing;
+    if (hasFacing) {
+        board->enPassantFacing = facing;
+        board->hash ^= zobristEnPassantFacingKey(facing);
+    }
+}
+
 void boardSetEnPassantTarget(CubeBoard *board, bool hasTarget, Square target) {
+    boardSetEnPassantFacing(board, false, FACING_POS_ROW);
     if (board->hasEnPassantTarget) {
         board->hash ^= zobristEnPassantKey(board->enPassantTarget.face,
                                            board->enPassantTarget.row, board->enPassantTarget.col);
@@ -159,6 +169,7 @@ void boardRecomputeDerivedState(CubeBoard *board) {
         hash ^= zobristEnPassantKey(board->enPassantTarget.face, board->enPassantTarget.row,
                                     board->enPassantTarget.col);
     }
+    if (board->hasEnPassantFacing) hash ^= zobristEnPassantFacingKey(board->enPassantFacing);
     if (board->sideToMove == COLOR_BLACK) hash ^= zobristSideToMoveKey();
     if (board->moveOwed) hash ^= zobristMoveOwedKey();
     if (board->turnOwed) hash ^= zobristTurnOwedKey();
@@ -324,6 +335,7 @@ static void encodePosition(const CubeBoard *board, char *out, size_t outSize) {
         char epStr[4];
         moveEncodeSquare(board->enPassantTarget, epStr);
         appendStr(out, outSize, &pos, epStr);
+        if (board->hasEnPassantFacing) appendChar(out, outSize, &pos, facingToChar(board->enPassantFacing));
     } else {
         appendChar(out, outSize, &pos, '-');
     }
@@ -407,10 +419,23 @@ CubeBoard boardFromPosition(const char *position) {
 
     while (*cursor == ' ') cursor++;
     if (*cursor != '\0' && *cursor != '-') {
+        // "Fe3" or "Fe3^": the square, then an optional facing marker for the pawn
+        // that double-stepped through it.
+        char squareToken[4] = {0};
+        size_t tokenLen = 0;
+        while (cursor[tokenLen] != '\0' && cursor[tokenLen] != ' ') tokenLen++;
         Square target;
-        if (moveDecodeSquare(cursor, &target)) {
+        if (tokenLen >= 3) memcpy(squareToken, cursor, 3);
+        char marker = tokenLen == 4 ? cursor[3] : '\0';
+        bool markerOk = tokenLen == 3
+            || (tokenLen == 4 && (marker == '^' || marker == 'v' || marker == '>' || marker == '<'));
+        if (markerOk && moveDecodeSquare(squareToken, &target)) {
             board.hasEnPassantTarget = true;
             board.enPassantTarget = target;
+            if (tokenLen == 4) {
+                board.hasEnPassantFacing = true;
+                board.enPassantFacing = facingFromChar(marker);
+            }
         }
     }
 

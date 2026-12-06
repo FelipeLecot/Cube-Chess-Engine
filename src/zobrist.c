@@ -9,6 +9,7 @@ static uint64_t PAWN_FACING_KEYS[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE][4];
 static uint64_t MOVED_KEYS[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE];
 static uint64_t CASTLING_KEYS[16];
 static uint64_t EN_PASSANT_KEYS[BOARD_FACE_COUNT][BOARD_SIZE][BOARD_SIZE];
+static uint64_t EN_PASSANT_FACING_KEYS[4];
 static uint64_t SIDE_TO_MOVE_KEY;
 static uint64_t MOVE_OWED_KEY;
 static uint64_t TURN_OWED_KEY;
@@ -49,6 +50,8 @@ void initZobrist(void) {
     SIDE_TO_MOVE_KEY = randomKey();
     MOVE_OWED_KEY = randomKey();
     TURN_OWED_KEY = randomKey();
+    // Drawn last so every earlier key keeps its value.
+    for (int facing = 0; facing < 4; facing++) EN_PASSANT_FACING_KEYS[facing] = randomKey();
 }
 
 uint64_t zobristSquareKey(Face face, int row, int col, PieceType type, PieceColor color) {
@@ -82,6 +85,10 @@ uint64_t zobristCastlingKey(int index) {
 
 uint64_t zobristEnPassantKey(Face face, int row, int col) {
     return EN_PASSANT_KEYS[face][row][col];
+}
+
+uint64_t zobristEnPassantFacingKey(Facing facing) {
+    return EN_PASSANT_FACING_KEYS[facing];
 }
 
 uint64_t zobristSideToMoveKey(void) {

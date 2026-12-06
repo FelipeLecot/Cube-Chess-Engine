@@ -74,6 +74,12 @@ typedef struct {
     CastlingRights castling;
     bool hasEnPassantTarget;
     Square enPassantTarget;    // meaningful only if hasEnPassantTarget
+    /* Facing of the pawn that double-stepped through enPassantTarget, so an
+     * en-passant capture removes exactly that pawn (one step past the target in this
+     * direction). Unknown only for position strings written without the marker; the
+     * capture then searches the target's neighbours (see move.c). */
+    bool hasEnPassantFacing;
+    Facing enPassantFacing;    // meaningful only if hasEnPassantFacing
 
     /* Turn-taking state: each color owes exactly one piece move and one layer turn
      * (either order) before play passes to the other color -- mirrors gameStore.ts's
@@ -116,6 +122,9 @@ typedef struct {
 
 void boardSetCastlingRights(CubeBoard *board, CastlingRights rights);
 void boardSetEnPassantTarget(CubeBoard *board, bool hasTarget, Square target);
+/* Records the facing of the pawn that double-stepped through the current target (or
+ * clears it). boardSetEnPassantTarget always clears it, so call this after it. */
+void boardSetEnPassantFacing(CubeBoard *board, bool hasFacing, Facing facing);
 void boardSetSideToMove(CubeBoard *board, PieceColor color);
 void boardSetOwedState(CubeBoard *board, bool moveOwed, bool turnOwed);
 
@@ -172,7 +181,10 @@ void boardRefreshPosition(CubeBoard *board);
  * queenside, k/q = black), or "-" if neither side has any rights left; it is revoked
  * only by real king/rook piece moves, never by a layer turn.
  * <enPassant> is the skipped-over target square in move.h's 3-char square notation
- * (moveEncodeSquare/moveDecodeSquare, e.g. "Fe3"), or "-" if none. Both trailing
+ * (moveEncodeSquare/moveDecodeSquare, e.g. "Fe3"), or "-" if none. The square may be
+ * followed by one facing marker (^ v > <, as for pawns) giving the facing of the pawn
+ * that double-stepped through it, e.g. "Fe3^"; the engine always writes it. A token
+ * with any other trailing character is ignored (no target). Both trailing
  * tokens are optional; if omitted entirely, they default to "-" "-" (no rights, no
  * target) rather than "KQkq -" -- conservative, and it means every position string
  * written before these tokens existed still parses unchanged.

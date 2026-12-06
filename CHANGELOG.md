@@ -5,6 +5,22 @@ tags named `engine-v<major>.<minor>.<patch>` and follow semantic versioning for
 the engine's public surface (cube-turn notation, the HTTP JSON contract, and the
 C API used by the WebAssembly bindings).
 
+## engine-v1.2.0
+
+### Added
+
+- The en-passant token in the position string may carry a facing marker after the
+  square (`Fe3^`). It is the facing of the pawn that double-stepped, and the
+  engine always writes it. Strings without the marker still parse.
+- `CubeBoard.hasEnPassantFacing` / `enPassantFacing`, part of the Zobrist hash.
+
+### Fixed
+
+- On a cube two enemy pawns could both match the en-passant victim (for example
+  two pawns with perpendicular facings next to the target). With the marker the
+  capture removes exactly the pawn that double-stepped. Without it the engine
+  keeps the engine-v1.1.1 search.
+
 ## engine-v1.1.1
 
 ### Fixed

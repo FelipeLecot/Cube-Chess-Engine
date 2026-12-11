@@ -188,6 +188,12 @@ static void orderMoves(SearchContext *ctx, const CubeBoard *board,
  * orientation and null-window on (alpha, alpha+1). */
 static int quiescence(CubeBoard board, int qdepth, int alpha, int beta, SearchContext *ctx);
 
+static volatile int g_stopRequested = 0;
+
+void searchRequestStop(void) {
+    g_stopRequested = 1;
+}
+
 static int negamax(CubeBoard board, int depth, int ply, int alpha, int beta, SearchContext *ctx) {
     ctx->nodesSearched++;
 
@@ -195,6 +201,9 @@ static int negamax(CubeBoard board, int depth, int ply, int alpha, int beta, Sea
      * every frame unwinds immediately -- the in-flight iteration is garbage (partial
      * alpha-beta results) and performSearch discards it wholesale; TT stores are
      * suppressed while aborted so the poisoned subtree can't pollute the table. */
+    if (!ctx->aborted && g_stopRequested && ctx->maxDepth > 1) {
+        ctx->aborted = true;
+    }
     if (!ctx->aborted && ctx->abortAllowed &&
         (ctx->nodesSearched & (TIME_CHECK_NODE_INTERVAL - 1)) == 0 &&
         currentTimeMs() >= ctx->deadlineMs) {
@@ -423,6 +432,7 @@ SearchResult performSearch(const CubeBoard *board, int depth) {
 }
 
 SearchResult performSearchWithTime(const CubeBoard *board, int depth, long maxTimeMs) {
+    g_stopRequested = 0;
     if (depth < 1) depth = 1;
     if (depth > MAX_SEARCH_DEPTH) depth = MAX_SEARCH_DEPTH;
 

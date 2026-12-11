@@ -77,6 +77,7 @@ Config is environment-driven: `APP_HOST` (default `0.0.0.0`) and `APP_PORT`
 | GET | `/ready` | Readiness: identical to `/health` |
 | POST | `/legal-moves` | Legal moves for a position |
 | POST | `/analyze` | Iterative-deepening search |
+| POST | `/stop` | Stop the running search after its current iteration |
 | POST | `/apply-move` | Authoritative validate-and-apply |
 
 The request and response JSON contract is in the platform repository at

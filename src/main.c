@@ -5,6 +5,7 @@
 #include "config.h"
 #include "engine_ops.h"
 #include "httpserver.h"
+#include "search.h"
 #include "zobrist.h"
 #include "../vendor/cjson/cJSON.h"
 
@@ -44,6 +45,14 @@ static void handleAnalyze(const HttpRequest *req, HttpResponse *res) {
     writeRawJsonResponse(res, 200, engineAnalyze(req->body));
 }
 
+static void handleStop(const HttpRequest *req, HttpResponse *res) {
+    (void)req;
+    searchRequestStop();
+    cJSON *json = cJSON_CreateObject();
+    cJSON_AddBoolToObject(json, "stopping", true);
+    writeJsonResponse(res, 200, json);
+}
+
 static void handleApplyMove(const HttpRequest *req, HttpResponse *res) {
     /* /apply-move answers 200 even for a rejected move -- the rejection is signaled
      * by the JSON body's "error" field (see engine_ops.h), so the caller can inspect
@@ -61,6 +70,7 @@ int main(void) {
         {"GET", "/ready", handleReady, false},
         {"POST", "/legal-moves", handleLegalMoves, true},
         {"POST", "/analyze", handleAnalyze, true},
+        {"POST", "/stop", handleStop, false},
         {"POST", "/apply-move", handleApplyMove, true},
     };
 

@@ -82,4 +82,9 @@ SearchResult performSearch(const CubeBoard *board, int depth);
  * Result timeMs still reports total elapsed, budgeted or not. */
 SearchResult performSearchWithTime(const CubeBoard *board, int depth, long maxTimeMs);
 
+/* Request that the current search stop after the iteration in flight. The
+ * first deepening iteration always completes, so the caller still gets a
+ * legal move. Safe to call from another thread (the flag is volatile). */
+void searchRequestStop(void);
+
 #endif

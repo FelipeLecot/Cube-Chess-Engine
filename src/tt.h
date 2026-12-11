@@ -28,4 +28,8 @@ typedef struct {
 int retrieveTranspositionEntry(uint64_t zobristKey, TTEntry *out);
 void storeTranspositionEntry(const TTEntry *entry);
 
+/* Empties the table (see tt.c). Tests that need a cold, reproducible search call
+ * this; the engine itself never does -- persistence across searches is intentional. */
+void clearTranspositionTable(void);
+
 #endif

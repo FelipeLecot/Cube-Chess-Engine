@@ -16,31 +16,28 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Test (BOARD_SIZE=8)
-        run: make test
-      - name: Build (BOARD_SIZE=8)
+      # Test runner at BOARD_SIZE=8, then the per-size smoke tests (3..8), which also
+      # assert each start position is not already decided (see smoke.c).
+      - name: Test and smoke every board size
+        run: make smoke-all
+      - name: Build the HTTP server
         run: make build
-      # The test fixtures use 8x8 positions, so the 6x6x6 variant is
-      # compile-checked here; the platform builds it in a fresh container.
-      - name: Build (BOARD_SIZE=6)
-        run: make clean && make build BOARD_SIZE=6
 
   image:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # One image per shipped board size (see README's "Board variants").
+        board_size: [3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Build BOARD_SIZE=8 image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          tags: cube-chess-engine:ci
-      - name: Build BOARD_SIZE=6 image
+      - name: Build BOARD_SIZE=${{ matrix.board_size }} image
         uses: docker/build-push-action@v6
         with:
           context: .
           push: false
           build-args: |
-            BOARD_SIZE=6
-          tags: cube-chess-engine6:ci
+            BOARD_SIZE=${{ matrix.board_size }}
+          tags: cube-chess-engine${{ matrix.board_size }}:ci

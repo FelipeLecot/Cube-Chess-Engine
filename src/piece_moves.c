@@ -39,8 +39,15 @@ static void facingDelta(Facing facing, int *rowDelta, int *colDelta) {
  * a +row/+col facing (pushing "up" from a low starting rank) or row/col BOARD_SIZE-2
  * for a -row/-col facing (pushing "down" from a high one) -- generalizes the
  * standard-chess "row 1 (rank 2) / row 6 (rank 7)" home rank to whichever axis this
- * pawn's facing actually pushes along. */
+ * pawn's facing actually pushes along.
+ *
+ * Boards smaller than 6 have no double step (as in Gardner/Silverman minichess): on
+ * a 4x4 face a double step from row 1 would land on the promotion row. */
 static bool isPawnHomeSquare(Facing facing, Square from) {
+#if BOARD_SIZE < 6
+    (void)facing; (void)from;
+    return false;
+#else
     switch (facing) {
         case FACING_POS_ROW: return from.row == 1;
         case FACING_NEG_ROW: return from.row == BOARD_SIZE - 2;
@@ -48,6 +55,7 @@ static bool isPawnHomeSquare(Facing facing, Square from) {
         case FACING_NEG_COL: return from.col == BOARD_SIZE - 2;
     }
     return false;
+#endif
 }
 
 /* Mirrors move.c's pawnReachedFarEdge: does this destination sit on the pawn's face's
@@ -212,7 +220,8 @@ static int generateRayCaptures(const CubeBoard *board, Square from, BoardSquare 
 /* True if every square strictly between colA and colB (exclusive of both) on `row` of
  * `face` is empty -- used to check the squares a castling king/rook must pass over,
  * including the queenside "b-file" square the king never actually steps on but the
- * rook's path still requires empty. */
+ * rook's path still requires empty. Castling only exists at BOARD_SIZE 8. */
+#if BOARD_SIZE == 8
 static bool squaresEmptyBetween(const CubeBoard *board, Face face, int row, int colA, int colB) {
     int lo = colA < colB ? colA : colB;
     int hi = colA < colB ? colB : colA;
@@ -221,6 +230,7 @@ static bool squaresEmptyBetween(const CubeBoard *board, Face face, int row, int 
     }
     return true;
 }
+#endif
 
 /* Castling is a property of the pieces, not of fixed squares: a king that has never
  * made a real piece move (board.h's SQUARE_MOVED_BIT) may castle with any same-color

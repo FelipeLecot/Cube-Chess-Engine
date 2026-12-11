@@ -5,6 +5,35 @@ tags named `engine-v<major>.<minor>.<patch>` and follow semantic versioning for
 the engine's public surface (cube-turn notation, the HTTP JSON contract, and the
 C API used by the WebAssembly bindings).
 
+## engine-v1.3.0
+
+### Added
+
+- Board sizes 3, 4, 5 and 7 alongside the existing 6 and 8. The engine was already
+  size-parametric in most places; the changes below are what was actually size-specific.
+  The 2x2 board is deliberately not supported as a variant: a knight has no legal move
+  on a 2x2 face, a bishop has one diagonal square, and one layer turn relocates half of
+  all 24 squares, so most start positions are forced king captures on turn one.
+- `smoke.c` — a per-size start-position test (`make smoke BOARD_SIZE=<n>`), covering
+  parse, move generation, a full turn, search, re-encoding, and a start-position
+  safeguard: the start must not show a forced king capture for either side at that
+  size's `START_SAFEGUARD_DEPTH` (6 for 3-6, 5 for 7 and 8, where depth 6 exceeds a
+  CI-friendly run time). Replaces `smoke6.c`. `make smoke-all` runs every size and is
+  what CI now runs.
+- `clearTranspositionTable()` in `tt.c`/`tt.h`. The table keeps entries across
+  `performSearch` calls by design, which changes move ordering for an unrelated later
+  search — the same cold safeguard search costs 5s or 400s depending on what ran before
+  it. Tests that need a reproducible search clear the table first.
+
+### Changed
+
+- Pawns no longer have a double step below `BOARD_SIZE == 6`. On a 4x4 or 5x5 face a
+  double step from the pawn rank would land on the promotion row, which is a free
+  promotion rather than an opening move.
+- The castling path helper is compiled only at `BOARD_SIZE == 8`, matching the existing
+  "castling is disabled on other sizes" guard, and removing an unused-function warning
+  from every other size's build.
+
 ## engine-v1.2.0
 
 ### Added

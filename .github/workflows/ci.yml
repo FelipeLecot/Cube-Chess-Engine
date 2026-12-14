@@ -20,24 +20,3 @@ jobs:
       # assert each start position is not already decided (see smoke.c).
       - name: Test and smoke every board size
         run: make smoke-all
-      - name: Build the HTTP server
-        run: make build
-
-  image:
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        # One image per shipped board size (see README's "Board variants").
-        board_size: [3, 4, 5, 6, 7, 8]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - name: Build BOARD_SIZE=${{ matrix.board_size }} image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          build-args: |
-            BOARD_SIZE=${{ matrix.board_size }}
-          tags: cube-chess-engine${{ matrix.board_size }}:ci

@@ -1,30 +1,17 @@
 CC = gcc
 # BOARD_SIZE (8 = classic 8x8x8 board; 2..7 = the other cube variants) is baked in
-# at compile time — one binary per size. Override on the command line (or via the
-# Dockerfile's BOARD_SIZE build arg) to build another size:
-#   make build BOARD_SIZE=6
+# at compile time — one binary per size. Override on the command line to build
+# another size:
+#   make smoke BOARD_SIZE=6
 BOARD_SIZE ?= 8
-CFLAGS = -O2 -Wall -Wextra -std=c11 -DBOARD_SIZE=$(BOARD_SIZE) -Ivendor/cjson -Isrc
-LDFLAGS = -lpthread
+CFLAGS = -O2 -Wall -Wextra -std=c11 -DBOARD_SIZE=$(BOARD_SIZE) -Isrc
 
-SRC = $(wildcard src/*.c) vendor/cjson/cJSON.c
-BIN = bin/engine_server
-
-CORE_SRC = $(filter-out src/main.c src/httpserver.c src/config.c, $(wildcard src/*.c)) vendor/cjson/cJSON.c
+CORE_SRC = $(wildcard src/*.c)
 TEST_SRC = $(wildcard tests/*.c)
 TEST_BIN = bin/test_runner
 SMOKE_BIN = bin/smoke$(BOARD_SIZE)
 
-.PHONY: build run clean test smoke smoke-all
-
-build: $(BIN)
-
-$(BIN): $(SRC)
-	mkdir -p bin
-	$(CC) $(CFLAGS) -o $(BIN) $(SRC) $(LDFLAGS)
-
-run: build
-	./$(BIN)
+.PHONY: clean test smoke smoke-all
 
 test: $(TEST_BIN)
 	./$(TEST_BIN)
@@ -41,13 +28,12 @@ smoke: $(SMOKE_BIN)
 
 $(SMOKE_BIN): $(CORE_SRC) smoke.c
 	mkdir -p bin
-	$(CC) $(CFLAGS) -o $(SMOKE_BIN) $(CORE_SRC) smoke.c $(LDFLAGS)
+	$(CC) $(CFLAGS) -o $(SMOKE_BIN) $(CORE_SRC) smoke.c
 
-# Every size in one pass: the test runner at 8, then smoke 2..7. What CI runs.
+# Every size in one pass: the test runner at 8, then smoke 3..8. What CI runs.
 smoke-all:
 	$(MAKE) clean
 	$(MAKE) test
-	$(MAKE) build
 	for size in 3 4 5 6 7 8; do $(MAKE) smoke BOARD_SIZE=$$size || exit 1; done
 
 clean:

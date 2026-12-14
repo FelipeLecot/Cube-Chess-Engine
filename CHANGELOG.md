@@ -5,6 +5,19 @@ tags named `engine-v<major>.<minor>.<patch>` and follow semantic versioning for
 the engine's public surface (cube-turn notation, the HTTP JSON contract, and the
 C API used by the WebAssembly bindings).
 
+## engine-v1.4.0
+
+### Added
+
+- `searchRequestStop()` core API: asks the running search to stop after the
+  iteration in flight. The first iteration always completes.
+
+### Changed
+
+- The HTTP/JSON service, its `/stop` endpoint, Dockerfile, WASM bindings and
+  adapter tests moved to `cubed-chess/apps/engine`, which pins this repository as
+  its `upstream/` submodule. This repository is the C core only.
+
 ## engine-v1.3.0
 
 ### Added
